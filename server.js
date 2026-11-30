@@ -19,6 +19,7 @@ const { copiarDoRender } = require("./lib/copiar");
 const auth = require("./lib/auth");
 const modelo = require("./lib/modelo");
 const vista = require("./lib/html");
+const visitas = require("./lib/visitas");
 
 const app = express();
 const producao = process.env.NODE_ENV === "production";
@@ -36,6 +37,11 @@ app.use(helmet({
     },
   },
   crossOriginEmbedderPolicy: false,
+  // O padrao do helmet (no-referrer) apaga ate o endereco anterior DENTRO do
+  // proprio site, e o contador de visitas veria toda troca de pagina como uma
+  // chegada nova. Este e o padrao dos navegadores: endereco inteiro so dentro
+  // do site; para fora, so o dominio.
+  referrerPolicy: { policy: "strict-origin-when-cross-origin" },
 }));
 app.use(express.urlencoded({ extended: false, limit: "256kb" }));
 app.use(express.json({ limit: "512kb" }));
@@ -368,6 +374,16 @@ app.post("/visita", async (req, res, proximo) => {
  * de fora - robots.txt nao e protecao (quem protege e o login no servidor), e
  * so evita que a tela de entrar apareca na busca.
  */
+/**
+ * O contador de visitas (lib/visitas.js): o vitrine.js manda um aviso curto a
+ * cada pagina aberta e a cada clique que interessa. Responde 204 na hora, sem
+ * esperar o banco - quem visita nunca espera pelo contador.
+ */
+app.post("/v", (req, res) => {
+  res.status(204).set("Cache-Control", "no-store").end();
+  visitas.registrar(pool, req);
+});
+
 app.get("/robots.txt", (req, res) => {
   res.type("text/plain").send(
     `User-agent: *\nDisallow: /interna\nDisallow: /api/\n\nSitemap: ${enderecoDoSite(req)}/sitemap.xml\n`);
@@ -967,6 +983,14 @@ app.post("/interna/usuarios/:id/ativo", soAdmin, async (req, res, proximo) => {
     if (!rows.length) return res.redirect("/interna/usuarios?erro=" + encodeURIComponent("Usuário não encontrado."));
     await registrar(req, rows[0].ativo ? "USUARIO REATIVADO" : "USUARIO DESATIVADO", rows[0].email);
     res.redirect("/interna/usuarios");
+  } catch (erro) { proximo(erro); }
+});
+
+/* ------------------------------------------------ visitas (so ADMIN) */
+app.get("/interna/visitas", soAdmin, async (req, res, proximo) => {
+  try {
+    const r = await visitas.resumo(pool, parseInt(req.query.dias, 10) || 30);
+    res.send(vista.pagina({ titulo: "Visitas", interna: true, usuario: req.session.usuario, corpo: vista.paginaVisitas(r) }));
   } catch (erro) { proximo(erro); }
 });
 

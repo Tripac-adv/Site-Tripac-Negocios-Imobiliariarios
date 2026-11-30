@@ -4,6 +4,7 @@
    tambem amplia. Arquivo separado, e nao <script> na pagina: a CSP nao deixa. */
 (function () {
   "use strict";
+  contarVisitas();
   // "Copiar link" do imovel: copia e diz que copiou.
   Array.prototype.forEach.call(document.querySelectorAll("[data-copiar]"), function (botao) {
     botao.addEventListener("click", function () {
@@ -155,4 +156,45 @@ function carrossel(raiz) {
   raiz.addEventListener("touchstart", function () { pausadoPorQuem = true; parar(); }, { passive: true });
   document.addEventListener("visibilitychange", andar);
   andar();
+}
+
+/* Contador de visitas (lib/visitas.js no servidor). Avisa a pagina aberta e os
+   cliques que interessam: anuncio, WhatsApp, compartilhar, formulario. Sem
+   cookie e sem nada guardado no aparelho. sendBeacon chega mesmo quando o
+   clique leva para outra pagina; se falhar, ninguem percebe - e so contagem. */
+function contarVisitas() {
+  if (!navigator.sendBeacon || !window.URLSearchParams) return;
+  function avisar(dados) {
+    try { navigator.sendBeacon("/v", new URLSearchParams(dados)); } catch (erro) { /* so contagem */ }
+  }
+  var busca = new URLSearchParams(location.search);
+  avisar({ t: "p", c: location.pathname, o: document.referrer || "", u: busca.get("utm_source") || "" });
+
+  function codigoDe(href) {
+    var m = /\/imovel\/([^/?#]+)/.exec(href || "");
+    if (!m) return "";
+    try { return decodeURIComponent(m[1]); } catch (erro) { return ""; }
+  }
+  function clique(alvo, imovel) { avisar({ t: "c", c: location.pathname, a: alvo, i: imovel || "" }); }
+
+  document.addEventListener("click", function (ev) {
+    var el = ev.target && ev.target.closest ? ev.target.closest("a,button") : null;
+    if (!el) return;
+    if (el.hasAttribute("data-copiar")) return clique("COPIAR_LINK");
+    var href = el.getAttribute("href") || "";
+    if (/^https:\/\/wa\.me\/\?/.test(href)) return clique("COMPARTILHAR");
+    if (/wa\.me|whatsapp/.test(href)) return clique("WHATSAPP");
+    if (/^tel:/.test(href)) return clique("TELEFONE");
+    if (/^mailto:/.test(href)) return clique("EMAIL");
+    if (/instagram\.com/.test(href)) return clique("INSTAGRAM");
+    if (el.closest("[data-galeria]")) return clique("FOTOS");
+    var codigo = codigoDe(href);
+    if (codigo && codigoDe(location.pathname) !== codigo) return clique("ANUNCIO", codigo);
+  }, true);
+
+  document.addEventListener("submit", function (ev) {
+    var acao = ev.target && ev.target.getAttribute ? ev.target.getAttribute("action") || "" : "";
+    if (acao === "/visita") clique("FORM_VISITA");
+    if (acao === "/anuncie") clique("FORM_ANUNCIE");
+  }, true);
 }

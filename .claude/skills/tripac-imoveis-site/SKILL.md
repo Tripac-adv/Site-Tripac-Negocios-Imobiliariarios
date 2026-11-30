@@ -297,3 +297,13 @@ vê (*"lindo demais!!!!"*, *"funcionou valeu"*, *"ficou ótimo"*), e o que ele
 mais cobra é **não inventar** e **não esconder o que falta**: contador honesto,
 aviso em uma linha, recusa que diz onde se conserta. Idioma de tudo — código,
 commit, documento, tela — é português.
+
+## Contador de visitas (30/11/2026)
+
+`lib/visitas.js` + `POST /v` + `contarVisitas()` no `vitrine.js` + painel
+`/interna/visitas` (só ADMIN). Tabela `visitas`, só acrescentada. Sem IP e sem
+cookie: `visitante` é hash de IP+navegador+DIA+segredo, vale só no dia. Robôs e
+quem está logado não contam. O `Referrer-Policy` virou
+`strict-origin-when-cross-origin` (o `no-referrer` do helmet fazia toda troca de
+página parecer chegada "Direto"). Para testar com Playwright, troque o
+userAgent: "HeadlessChrome" é filtrado como robô.
