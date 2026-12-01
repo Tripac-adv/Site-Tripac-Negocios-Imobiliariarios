@@ -21,7 +21,17 @@ ficou reiniciando sem parar. O site passou para:
 
 ## Atualizar o site depois de mudar o código
 
-No Cloud Shell do projeto:
+Desde 01/12/2026 é automático: cada push na `main` dispara o gatilho
+`site-tripac-main` do Cloud Build (região `southamerica-east1`), que roda o
+`cloudbuild.yaml` e faz o mesmo deploy de antes. Acompanhar em
+Cloud Build → Histórico, no projeto `tripac-imoveis-site`.
+
+O gatilho roda com a conta de serviço `deploy-site`, que só tem o necessário
+para o deploy. A ligação com o GitHub é a conexão `tripac-github` do Cloud
+Build (app do Google Cloud Build instalado na conta Tripac-adv, só neste
+repositório).
+
+Deploy manual, se o gatilho falhar, no Cloud Shell do projeto:
 
 ```bash
 cd site-tripac-negocios-imobiliariarios && git pull

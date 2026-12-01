@@ -1,0 +1,19 @@
+# Implantação contínua (desde 01/12/2026).
+# O gatilho "site-tripac-main" do Cloud Build roda este arquivo a cada push na
+# main e faz exatamente o que se fazia à mão no Cloud Shell:
+#   gcloud run deploy site-tripac --source . --region southamerica-east1
+# Os segredos continuam no Secret Manager, ligados ao serviço; nada daqui os toca.
+# O banco (Neon) não é tocado no deploy.
+steps:
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - site-tripac
+      - --source=.
+      - --region=southamerica-east1
+      - --quiet
+options:
+  logging: CLOUD_LOGGING_ONLY
+timeout: 1200s
