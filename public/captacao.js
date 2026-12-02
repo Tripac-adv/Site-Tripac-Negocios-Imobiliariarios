@@ -155,6 +155,8 @@
       campo(c3, "Título do anúncio", p.titulo, function (v){ p.titulo = v; },
             {dica:"Apartamento 2 dormitórios no Centro"});
       campo(c3, "Descrição para o site", p.descricao, function (v){ p.descricao = v; }, {area:true});
+      campo(c3, "Vídeo do YouTube (opcional)", p.video, function (v){ p.video = v; },
+            {dica:"Cole o link do vídeo no YouTube"});
     }
     if (passo === 4) desenharFotos();
     if (passo === 5){

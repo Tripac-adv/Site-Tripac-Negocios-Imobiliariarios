@@ -20,6 +20,8 @@ const auth = require("./lib/auth");
 const modelo = require("./lib/modelo");
 const vista = require("./lib/html");
 const visitas = require("./lib/visitas");
+const avisos = require("./lib/avisos");
+const fotosLeves = require("./lib/fotos-leves");
 
 const app = express();
 const producao = process.env.NODE_ENV === "production";
@@ -31,6 +33,8 @@ app.use(helmet({
       defaultSrc: ["'self'"],
       imgSrc: ["'self'", "data:", "blob:"],
       scriptSrc: ["'self'"],
+      // Mapa aproximado do bairro e video do imovel (02/12/2026): so estes dois.
+      frameSrc: ["https://www.google.com", "https://www.youtube-nocookie.com"],
       styleSrc: ["'self'", "'unsafe-inline'"],
       objectSrc: ["'none'"],
       frameAncestors: ["'none'"],
@@ -320,6 +324,75 @@ app.get("/imovel/:codigo", async (req, res, proximo) => {
   } catch (erro) { proximo(erro); }
 });
 
+/**
+ * Paginas de bairro e de tipo (02/12/2026): /bairro/martim-de-sa e
+ * /tipo/apartamento. So existem enquanto ha imovel no ar que caiba nelas;
+ * sem nenhum, respondem 404 (o Google nao indexa pagina vazia).
+ */
+function grupos(imoveis, campo) {
+  const mapa = new Map();
+  for (const i of imoveis) {
+    if (!i[campo]) continue;
+    const chave = vista.slug(i[campo]);
+    if (!chave) continue;
+    if (!mapa.has(chave)) mapa.set(chave, { nome: i[campo], imoveis: [] });
+    mapa.get(chave).imoveis.push(i);
+  }
+  return mapa;
+}
+
+function finalidadesDe(imoveis) {
+  const alugar = imoveis.some((i) => /ALUGAR/.test(i.finalidade));
+  const vender = imoveis.some((i) => /VENDER/.test(i.finalidade));
+  return alugar && vender ? "para alugar e comprar" : vender ? "à venda" : "para alugar";
+}
+
+app.get("/bairro/:slug", async (req, res, proximo) => {
+  try {
+    const grupo = grupos(await publicados(""), "bairro").get(String(req.params.slug));
+    if (!grupo) return proximo();
+    const site = enderecoDoSite(req);
+    const onde = `${grupo.nome}, ${empresaCidade()}`;
+    res.send(vista.paginaDeGrupo({
+      titulo: `Imóveis ${finalidadesDe(grupo.imoveis)} no ${grupo.nome}`,
+      descricao: `Imóveis ${finalidadesDe(grupo.imoveis)} no bairro ${onde}, com fotos e atendimento da Tripac.`,
+      introducao: `Os imóveis da Tripac no bairro ${onde}. Fale pelo WhatsApp para saber valores e agendar visita.`,
+      imoveis: grupo.imoveis, migalha: grupo.nome,
+      social: { url: site + "/bairro/" + req.params.slug, site },
+    }));
+  } catch (erro) { proximo(erro); }
+});
+
+app.get("/tipo/:slug", async (req, res, proximo) => {
+  try {
+    const grupo = grupos(await publicados(""), "tipo").get(String(req.params.slug));
+    if (!grupo) return proximo();
+    const site = enderecoDoSite(req);
+    const nome = vista.escrito(grupo.nome);
+    res.send(vista.paginaDeGrupo({
+      titulo: `${nome} ${finalidadesDe(grupo.imoveis)} em ${empresaCidade()}`,
+      descricao: `${nome} ${finalidadesDe(grupo.imoveis)} em ${empresaCidade()} e região, com fotos e atendimento da Tripac.`,
+      introducao: `Os anúncios de ${nome.toLowerCase()} da Tripac em ${empresaCidade()} e região. Fale pelo WhatsApp para saber valores e agendar visita.`,
+      imoveis: grupo.imoveis, migalha: nome,
+      social: { url: site + "/tipo/" + req.params.slug, site },
+    }));
+  } catch (erro) { proximo(erro); }
+});
+
+function empresaCidade() { return require("./lib/empresa").cidade; }
+
+/**
+ * Links curtos para a bio e os posts (02/12/2026): tripacimoveis.com.br/ig leva
+ * a pagina inicial marcada como "instagram", e a pagina Visitas mostra quantos
+ * vieram de la. /ig/AP-001 leva direto ao anuncio, com a mesma marca.
+ */
+const ORIGENS_CURTAS = { ig: "instagram", fb: "facebook", wa: "whatsapp" };
+app.get(["/ig", "/fb", "/wa", "/ig/:codigo", "/fb/:codigo", "/wa/:codigo"], (req, res) => {
+  const origem = ORIGENS_CURTAS[req.path.split("/")[1]];
+  const codigo = req.params.codigo ? "/imovel/" + encodeURIComponent(req.params.codigo) : "/";
+  res.redirect(302, codigo + "?utm_source=" + origem);
+});
+
 app.get("/anuncie", (req, res) => {
   const site = enderecoDoSite(req);
   res.send(vista.pagina({ ...vista.paginaAnuncie(), social: { url: site + "/anuncie", site } }));
@@ -335,12 +408,29 @@ app.get("/privacidade", (req, res) => {
   res.send(vista.pagina({ ...vista.paginaPrivacidade(), social: { url: site + "/privacidade", site } }));
 });
 
+/** O que o proprietario conta no formulario da administracao: so estas tres perguntas. */
+const PERGUNTAS_ADM = {
+  bairro: "Bairro", tipo_imovel: "Tipo de imóvel", situacao_imovel: "Situação do imóvel",
+};
+
 async function guardarContato(req, tipo) {
-  await pool.query(
-    "INSERT INTO contatos (tipo, imovel_id, nome, telefone, email, mensagem) VALUES ($1,$2,$3,$4,$5,$6)",
-    [tipo, modelo.texto(req.body.imovel, 60) || null, modelo.texto(req.body.nome, 120),
-     modelo.texto(req.body.telefone, 40), modelo.texto(req.body.email, 120),
-     modelo.texto(req.body.mensagem, 1000)]);
+  const detalhes = {};
+  if (tipo === "ADMINISTRACAO") {
+    for (const [campo, rotulo] of Object.entries(PERGUNTAS_ADM)) {
+      const v = modelo.texto(req.body[campo], 80);
+      if (v) detalhes[rotulo] = v;
+    }
+  }
+  const contato = {
+    tipo, nome: modelo.texto(req.body.nome, 120), telefone: modelo.texto(req.body.telefone, 40),
+    email: modelo.texto(req.body.email, 120), mensagem: modelo.texto(req.body.mensagem, 1000), detalhes,
+  };
+  const { rows } = await pool.query(
+    `INSERT INTO contatos (tipo, imovel_id, nome, telefone, email, mensagem, detalhes)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING (SELECT codigo FROM imoveis WHERE id = $2) AS codigo`,
+    [tipo, modelo.texto(req.body.imovel, 60) || null, contato.nome, contato.telefone, contato.email,
+     contato.mensagem, JSON.stringify(detalhes)]);
+  avisos.avisarContato({ ...contato, imovel: rows[0] && rows[0].codigo }, enderecoDoSite(req));
 }
 
 function muitosEnvios(res) {
@@ -352,7 +442,8 @@ function muitosEnvios(res) {
 app.post("/anuncie", async (req, res, proximo) => {
   try {
     if (!dentroDoLimite("form:" + req.ip, 8, 60)) return muitosEnvios(res);
-    await guardarContato(req, "ANUNCIE");
+    // O formulario da pagina Administracao usa esta mesma rota, com assunto=administracao.
+    await guardarContato(req, req.body.assunto === "administracao" ? "ADMINISTRACAO" : "ANUNCIE");
     res.send(vista.pagina({ titulo: "Recebido",
       corpo: vista.recado("Recebemos o seu contato",
         "A Tripac retorna em breve, no telefone que você deixou.", ["/", "Voltar ao início"]) }));
@@ -396,11 +487,14 @@ app.get("/sitemap.xml", async (req, res, proximo) => {
     const { rows } = await pool.query(
       "SELECT codigo, id, atualizado_em FROM imoveis WHERE status = $1 ORDER BY atualizado_em DESC",
       [modelo.NO_AR]);
+    const todos = await publicados("");
+    const extras = [...grupos(todos, "bairro").keys()].map((k) => "/bairro/" + k)
+      .concat([...grupos(todos, "tipo").keys()].map((k) => "/tipo/" + k));
     const url = (caminho, quando) => `  <url><loc>${vista.e(site + caminho)}</loc>${
       quando ? `<lastmod>${new Date(quando).toISOString().slice(0, 10)}</lastmod>` : ""}</url>`;
     res.type("application/xml").send(`<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${["/", "/alugar", "/comprar", "/administracao", "/anuncie", "/privacidade"].map((c) => url(c)).join("\n")}
+${["/", "/alugar", "/comprar", "/administracao", "/anuncie", "/privacidade", ...extras].map((c) => url(c)).join("\n")}
 ${rows.map((r) => url("/imovel/" + encodeURIComponent(r.codigo || r.id), r.atualizado_em)).join("\n")}
 </urlset>
 `);
@@ -427,8 +521,21 @@ app.get("/fotos/:id", async (req, res, proximo) => {
     if (!foto || (foto.status !== modelo.NO_AR && !podeVerCaptacao(usuario, foto.criado_por))) {
       return res.status(404).end();
     }
+    // No ar: o navegador guarda por 1 dia e o cache do Google (Firebase Hosting)
+    // por 30 dias. A foto de um id nunca muda: trocar foto gera id novo.
+    res.set("Cache-Control", foto.status === modelo.NO_AR
+      ? "public, max-age=86400, s-maxage=2592000" : "private, no-store");
+    const largura = fotosLeves.larguraPedida(req.query.l);
+    if (largura) {
+      try {
+        const leve = await fotosLeves.reduzir(String(req.params.id), largura, foto.conteudo);
+        res.set("Content-Type", "image/webp");
+        return res.send(leve);
+      } catch (erro) {
+        console.error("foto leve falhou, vai a original:", erro.message);
+      }
+    }
     res.set("Content-Type", foto.tipo);
-    res.set("Cache-Control", foto.status === modelo.NO_AR ? "public, max-age=86400" : "private, no-store");
     res.send(foto.conteudo);
   } catch (erro) { proximo(erro); }
 });
@@ -611,6 +718,8 @@ app.get("/interna", async (req, res, proximo) => {
         <span class="chip ${vista.e(linha.status)}">${vista.e(linha.status)}</span></a>`;
     });
     let filtroPessoa = "", avisoAdmin = "";
+    const novos = await contatosNovos(eu);
+    const avisoContatos = novos ? `<p class="aviso-admin"><a href="/interna/contatos">${novos === 1 ? "1 contato do site sem resposta" : novos + " contatos do site sem resposta"} — abrir Contatos</a></p>` : "";
     if (admin) {
       const { pendentes, pedidosDeSenha } = await listaDeUsuarios();
       const partes = [
@@ -628,7 +737,7 @@ app.get("/interna", async (req, res, proximo) => {
     }
     res.send(vista.pagina({
       titulo: "Captações", interna: true, usuario: eu,
-      corpo: `${avisoAdmin}<div class="acoes-topo"><a class="botao principal" href="/interna/captacao/nova">+ Nova captação</a></div>
+      corpo: `${avisoContatos}${avisoAdmin}<div class="acoes-topo"><a class="botao principal" href="/interna/captacao/nova">+ Nova captação</a></div>
         <form class="filtros-internos" method="get" action="/interna">
           <label>Estado<select name="estado">
             <option value="">Todos</option>
@@ -870,7 +979,9 @@ function paginaUsuarios(req, dados, recado) {
         ${u.id === eu.id ? "" : `<form method="post" action="/interna/usuarios/${u.id}/senha" class="em-linha">
             <button class="botao claro">Nova senha provisória</button></form>
           <form method="post" action="/interna/usuarios/${u.id}/ativo" class="em-linha">
-            <button class="botao claro">${u.ativo ? "Desativar" : "Reativar"}</button></form>`}
+            <button class="botao claro">${u.ativo ? "Desativar" : "Reativar"}</button></form>${u.ativo ? "" : `
+          <form method="post" action="/interna/usuarios/${u.id}/excluir" class="em-linha">
+            <button class="botao claro">Excluir da lista</button></form>`}`}
       </div>`).join("")}</section>
       <section class="entrar">
         <h2>Novo usuário</h2>
@@ -893,7 +1004,7 @@ function paginaUsuarios(req, dados, recado) {
  */
 async function listaDeUsuarios() {
   const { rows } = await pool.query(
-    "SELECT id, email, nome, perfil, ativo, criado_em FROM usuarios WHERE perfil <> 'RECUSADO' ORDER BY ativo DESC, nome, email");
+    "SELECT id, email, nome, perfil, ativo, criado_em FROM usuarios WHERE perfil NOT IN ('RECUSADO', 'EXCLUIDO') ORDER BY ativo DESC, nome, email");
   const { rows: pedidos } = await pool.query(
     `SELECT u.id, u.email, u.nome, MAX(a.quando) AS quando
        FROM auditoria a JOIN usuarios u ON u.email = a.objeto AND u.ativo
@@ -986,6 +1097,32 @@ app.post("/interna/usuarios/:id/ativo", soAdmin, async (req, res, proximo) => {
   } catch (erro) { proximo(erro); }
 });
 
+/**
+ * Tirar da lista um usuario JA DESATIVADO (02/12/2026). Nao apaga a linha (a
+ * auditoria e as captacoes apontam para ela): marca como EXCLUIDO e troca o
+ * e-mail por um que nao existe, para o login antigo nunca mais servir e o
+ * e-mail ficar livre. Foi feito para o cadastro que nasceu com o endereco do
+ * banco no lugar do e-mail. O registro guarda so o numero, nunca o e-mail velho.
+ */
+app.post("/interna/usuarios/:id/excluir", soAdmin, async (req, res, proximo) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (id === req.session.usuario.id) return res.redirect("/interna/usuarios");
+    const { rows } = await pool.query(
+      `UPDATE usuarios u SET perfil = 'EXCLUIDO', email = 'excluido-' || u.id || '@tripac.invalid'
+         FROM (SELECT id, email FROM usuarios WHERE id = $1) velho
+        WHERE u.id = velho.id AND NOT u.ativo AND u.perfil IN ('ADMIN', 'CORRETOR') RETURNING velho.email`, [id]);
+    if (!rows.length) return res.redirect("/interna/usuarios?erro=" + encodeURIComponent("Só dá para excluir quem já está desativado."));
+    // E-mail que era um endereco com senha (tinha "://"): sai tambem do registro.
+    if (rows[0].email.includes("://")) {
+      await pool.query("UPDATE auditoria SET objeto = $2 WHERE objeto = $1",
+        [rows[0].email, "usuario " + id + " (e-mail invalido removido)"]);
+    }
+    await registrar(req, "USUARIO EXCLUIDO", "usuario " + id);
+    res.redirect("/interna/usuarios");
+  } catch (erro) { proximo(erro); }
+});
+
 /* ------------------------------------------------ visitas (so ADMIN) */
 app.get("/interna/visitas", soAdmin, async (req, res, proximo) => {
   try {
@@ -994,28 +1131,96 @@ app.get("/interna/visitas", soAdmin, async (req, res, proximo) => {
   } catch (erro) { proximo(erro); }
 });
 
+/**
+ * Contatos do site com acompanhamento (02/12/2026): cada contato tem situacao,
+ * quem atendeu e uma anotacao, para nenhum interessado ficar sem resposta.
+ * Visibilidade como antes: pedido de VISITA so do imovel de quem captou (ou
+ * ADMIN); anuncio e administracao sao oportunidade de captacao, todos veem.
+ */
+const SITUACOES = [
+  ["NOVO", "Novo, sem resposta"], ["EM_ATENDIMENTO", "Em atendimento"], ["VISITA_MARCADA", "Visita marcada"],
+  ["FECHADO", "Fechado"], ["SEM_INTERESSE", "Sem interesse / sem retorno"],
+];
+const SITUACAO_ESCRITA = Object.fromEntries(SITUACOES);
+const TIPO_DE_CONTATO = { VISITA: "Pedido de visita", ANUNCIE: "Quer anunciar", ADMINISTRACAO: "Quer administração" };
+
+function filtroDeContatos(eu) {
+  return eu.perfil === "ADMIN" ? { onde: "TRUE", valores: [] }
+    : { onde: "(c.tipo <> 'VISITA' OR i.criado_por = $1)", valores: [eu.id] };
+}
+
+async function contatosNovos(eu) {
+  const f = filtroDeContatos(eu);
+  const { rows } = await pool.query(
+    `SELECT count(*)::int AS n FROM contatos c LEFT JOIN imoveis i ON i.id = c.imovel_id
+      WHERE c.situacao = 'NOVO' AND ${f.onde}`, f.valores);
+  return rows[0].n;
+}
+
 app.get("/interna/contatos", async (req, res, proximo) => {
   try {
-    // Pedido de VISITA e do imovel: o corretor ve so os dos imoveis dele.
-    // "Quero anunciar" e oportunidade de captacao: todos veem.
     const eu = req.session.usuario;
-    const admin = eu.perfil === "ADMIN";
+    const f = filtroDeContatos(eu);
+    const situacao = SITUACAO_ESCRITA[req.query.situacao] ? req.query.situacao : "";
+    const valores = [...f.valores];
+    let onde = f.onde;
+    if (situacao) { valores.push(situacao); onde += ` AND c.situacao = $${valores.length}`; }
+    else if (req.query.todos !== "1") onde += " AND c.situacao NOT IN ('FECHADO', 'SEM_INTERESSE')";
     const { rows } = await pool.query(
       `SELECT c.*, i.codigo AS imovel_codigo FROM contatos c LEFT JOIN imoveis i ON i.id = c.imovel_id
-        ${admin ? "" : "WHERE c.tipo <> 'VISITA' OR i.criado_por = $1"}
-        ORDER BY c.criado_em DESC LIMIT 200`, admin ? [] : [eu.id]);
+        WHERE ${onde} ORDER BY (c.situacao = 'NOVO') DESC, c.criado_em DESC LIMIT 300`, valores);
+    const quando = (d) => new Date(d).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+    const zap = (tel) => { const d = String(tel || "").replace(/\D/g, ""); return d.length >= 10 ? "https://wa.me/" + (d.length <= 11 ? "55" + d : d) : ""; };
+    const cartao = (c) => {
+      const detalhes = Object.entries(c.detalhes || {}).map(([k, v]) => `${vista.e(k)}: ${vista.e(v)}`).join(" · ");
+      const link = zap(c.telefone);
+      return `<div class="item contato contato-${vista.e(String(c.situacao).toLowerCase())}">
+        <span class="txt"><strong>${vista.e(c.nome || "Sem nome")} · ${link ? `<a href="${vista.e(link)}" target="_blank" rel="noopener">${vista.e(c.telefone)}</a>` : vista.e(c.telefone)}</strong>
+          <span><b>${vista.e(TIPO_DE_CONTATO[c.tipo] || c.tipo)}</b>${c.imovel_codigo ? ` · imóvel <a href="/imovel/${vista.e(encodeURIComponent(c.imovel_codigo))}" target="_blank" rel="noopener">${vista.e(c.imovel_codigo)}</a>` : ""}
+            · chegou em ${vista.e(quando(c.criado_em))}${c.email ? " · " + vista.e(c.email) : ""}</span>
+          ${detalhes ? `<span>${detalhes}</span>` : ""}
+          ${c.mensagem ? `<span class="mensagem">${vista.e(c.mensagem)}</span>` : ""}
+          ${c.responsavel ? `<span class="dica">Atendido por ${vista.e(c.responsavel)}${c.atualizado_em ? " · " + vista.e(quando(c.atualizado_em)) : ""}</span>` : ""}</span>
+        <form method="post" action="/interna/contatos/${c.id}" class="acompanhar">
+          <label>Situação<select name="situacao">${SITUACOES.map(([v, t]) =>
+            `<option value="${v}"${c.situacao === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>
+          <label>Anotação<input name="anotacao" maxlength="500" value="${vista.e(c.anotacao || "")}" placeholder="Ex.: visita sábado 10h"></label>
+          <button class="botao claro">Salvar</button>
+        </form></div>`;
+    };
+    const filtro = (v, t) => `<a href="/interna/contatos${v ? "?" + v : ""}"${(v === "" && !situacao && req.query.todos !== "1") || v === "situacao=" + situacao || (v === "todos=1" && req.query.todos === "1" && !situacao) ? ' aria-current="page"' : ""}>${t}</a>`;
     res.send(vista.pagina({
       titulo: "Contatos do site", interna: true, usuario: eu,
       corpo: `<h1 class="titulo-secao">Contatos do site</h1>
-        <p class="dica">${admin ? "Você vê todos os contatos." :
-          "Você vê os pedidos de visita dos seus imóveis e todos os pedidos de anúncio."}</p>
-        <section class="lista">${rows.map((c) => `<div class="item">
-          <span class="txt"><strong>${vista.e(c.nome)} · ${vista.e(c.telefone)}</strong>
-          <span>${vista.e(c.tipo)}${c.imovel_codigo ? " · imóvel " + vista.e(c.imovel_codigo) : ""} · ${vista.e(new Date(c.criado_em).toLocaleString("pt-BR"))}
-            ${c.email ? " · " + vista.e(c.email) : ""}</span>
-          <span>${vista.e(c.mensagem)}</span></span></div>`).join("")
-          || `<p class="vazio">Nenhum contato ainda.</p>`}</section>`,
+        <nav class="periodos" aria-label="Situação">${filtro("", "Em aberto")}${SITUACOES.map(([v, t]) => filtro("situacao=" + v, t.split(",")[0])).join("")}${filtro("todos=1", "Todos")}</nav>
+        <p class="dica">${eu.perfil === "ADMIN" ? "Você vê todos os contatos." :
+          "Você vê os pedidos de visita dos seus imóveis e todos os pedidos de anúncio e de administração."}
+          Ao salvar, o contato fica marcado como atendido por você.</p>
+        <section class="lista">${rows.map(cartao).join("") || `<p class="vazio">Nenhum contato aqui.</p>`}</section>`,
     }));
+  } catch (erro) { proximo(erro); }
+});
+
+app.post("/interna/contatos/:id", async (req, res, proximo) => {
+  try {
+    const eu = req.session.usuario;
+    const id = parseInt(req.params.id, 10);
+    const situacao = SITUACAO_ESCRITA[req.body.situacao] ? req.body.situacao : null;
+    if (!id || !situacao) return res.redirect("/interna/contatos");
+    const f = filtroDeContatos(eu);
+    const valores = [...f.valores, id, situacao, modelo.texto(req.body.anotacao, 500), eu.nome || eu.email];
+    const n = f.valores.length;
+    const { rows } = await pool.query(
+      `WITH antes AS (SELECT c.id, c.situacao, c.anotacao FROM contatos c LEFT JOIN imoveis i ON i.id = c.imovel_id
+                       WHERE c.id = $${n + 1} AND ${f.onde})
+       UPDATE contatos c SET situacao = $${n + 2}, anotacao = $${n + 3}, responsavel = $${n + 4}, atualizado_em = now()
+         FROM antes WHERE c.id = antes.id RETURNING antes.situacao AS antes_situacao, antes.anotacao AS antes_anotacao`, valores);
+    if (rows.length && (rows[0].antes_situacao !== situacao || rows[0].antes_anotacao !== modelo.texto(req.body.anotacao, 500))) {
+      await registrar(req, "CONTATO", "contato " + id,
+        { situacao: rows[0].antes_situacao }, { situacao, anotacao: modelo.texto(req.body.anotacao, 500) });
+    }
+    res.redirect("/interna/contatos" + (req.get("referer") && /situacao=|todos=/.test(req.get("referer"))
+      ? "?" + new URL(req.get("referer")).searchParams.toString() : ""));
   } catch (erro) { proximo(erro); }
 });
 
