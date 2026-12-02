@@ -307,3 +307,13 @@ quem está logado não contam. O `Referrer-Policy` virou
 `strict-origin-when-cross-origin` (o `no-referrer` do helmet fazia toda troca de
 página parecer chegada "Direto"). Para testar com Playwright, troque o
 userAgent: "HeadlessChrome" é filtrado como robô.
+
+## Hospedagem e implantação contínua (01–02/12/2026)
+
+O deploy NÃO é mais no Render (seção acima é histórica): Cloud Run `site-tripac`,
+projeto `tripac-imoveis-site`, `southamerica-east1`; banco Neon; domínio pelo
+Firebase Hosting (ver `docs/GOOGLE.md`). Desde 02/12/2026 cada push na `main`
+dispara o gatilho `site-tripac-main` do Cloud Build (conexão `tripac-github`,
+conta de serviço `deploy-site`), que roda o `cloudbuild.yaml`. O repositório no
+GitHub se chama `Tripac-adv/Site-Tripac-Negocios-Imobiliariarios`, com maiúsculas:
+a conexão do Cloud Build recusa a URL toda em minúsculas.
