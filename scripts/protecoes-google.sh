@@ -9,6 +9,9 @@
 #  3. alerta por e-mail se o site sair do ar.
 #
 # Nenhum segredo e escrito aqui: o endereco do banco vem do Secret Manager.
+# A copia usa o endereco sem os parametros do fim (?...) e so com sslmode=require:
+# o pg_dump recusou o channel_binding do segredo (02/12/2026), e o site (Node)
+# continua lendo o segredo inteiro, sem mudanca.
 P=tripac-imoveis-site
 R=southamerica-east1
 N=$(gcloud projects describe $P --format='value(projectNumber)')
@@ -56,7 +59,7 @@ gcloud storage buckets add-iam-policy-binding $BUCKET --member=serviceAccount:$S
 gcloud run jobs deploy copia-banco --region $R --image=docker.io/library/postgres:17-alpine \
   --service-account=$SA_COPIA --set-secrets=BANCO_URL=$SEGREDO_BANCO:latest \
   --add-volume=name=copias,type=cloud-storage,bucket=${BUCKET#gs://} --add-volume-mount=volume=copias,mount-path=/copias \
-  --command=sh --args=-c,'set -e; ARQ=/copias/tripac-$(date +%Y-%m-%d-%H%M).dump; pg_dump "$BANCO_URL" -Fc -f "$ARQ"; pg_restore -l "$ARQ" | grep -c "TABLE DATA" | sed "s/^/tabelas copiadas: /"; ls -l "$ARQ"' \
+  --command=sh --args=-c,'set -e; ARQ=/copias/tripac-$(date +%Y-%m-%d-%H%M).dump; pg_dump "${BANCO_URL%%\?*}?sslmode=require" -Fc -f "$ARQ"; pg_restore -l "$ARQ" | grep -c "TABLE DATA" | sed "s/^/tabelas copiadas: /"; ls -l "$ARQ"' \
   --task-timeout=1800 --max-retries=1 --memory=1Gi -q
 gcloud run jobs add-iam-policy-binding copia-banco --region $R --member=serviceAccount:$SA_COPIA --role=roles/run.invoker -q >/dev/null && echo "ok o agendador pode rodar a copia"
 gcloud scheduler jobs describe copia-semanal --location $R >/dev/null 2>&1 || \
