@@ -6,7 +6,7 @@ P=tripac-imoveis-site
 N=$(gcloud projects describe $P --format='value(projectNumber)')
 R=southamerica-east1
 SA=deploy-site@$P.iam.gserviceaccount.com
-REPO_URL=https://github.com/Tripac-adv/site-tripac-negocios-imobiliariarios.git
+REPO_URL=https://github.com/Tripac-adv/Site-Tripac-Negocios-Imobiliariarios.git
 
 gcloud config set project $P -q >/dev/null 2>&1
 gcloud iam service-accounts describe $SA >/dev/null 2>&1 || \
@@ -38,4 +38,4 @@ gcloud builds triggers describe site-tripac-main --region=$R >/dev/null 2>&1 || 
     --branch-pattern='^main$' --build-config=cloudbuild.yaml \
     --service-account=projects/$P/serviceAccounts/$SA -q
 gcloud builds triggers list --region=$R --format='value(name,github.push.branch,repositoryEventConfig.push.branch)'
-echo "PRONTO"
+gcloud builds triggers describe site-tripac-main --region=$R >/dev/null 2>&1 && echo "PRONTO" || echo "FALHOU"
