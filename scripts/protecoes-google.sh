@@ -56,7 +56,7 @@ gcloud iam service-accounts describe $SA_COPIA >/dev/null 2>&1 || \
 sleep 5
 gcloud secrets add-iam-policy-binding $SEGREDO_BANCO --member=serviceAccount:$SA_COPIA --role=roles/secretmanager.secretAccessor -q >/dev/null && echo "ok le o segredo do banco"
 gcloud storage buckets add-iam-policy-binding $BUCKET --member=serviceAccount:$SA_COPIA --role=roles/storage.objectAdmin -q >/dev/null && echo "ok grava no bucket"
-gcloud run jobs deploy copia-banco --region $R --image=docker.io/library/postgres:17-alpine \
+gcloud run jobs deploy copia-banco --region $R --image=docker.io/library/postgres:18-alpine \
   --service-account=$SA_COPIA --set-secrets=BANCO_URL=$SEGREDO_BANCO:latest \
   --add-volume=name=copias,type=cloud-storage,bucket=${BUCKET#gs://} --add-volume-mount=volume=copias,mount-path=/copias \
   --command=sh --args=-c,'set -e; ARQ=/copias/tripac-$(date +%Y-%m-%d-%H%M).dump; pg_dump "${BANCO_URL%%\?*}?sslmode=require" -Fc -f "$ARQ"; pg_restore -l "$ARQ" | grep -c "TABLE DATA" | sed "s/^/tabelas copiadas: /"; ls -l "$ARQ"' \
