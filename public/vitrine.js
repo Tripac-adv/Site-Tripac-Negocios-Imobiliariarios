@@ -164,6 +164,8 @@ function carrossel(raiz) {
    clique leva para outra pagina; se falhar, ninguem percebe - e so contagem. */
 function contarVisitas() {
   if (!navigator.sendBeacon || !window.URLSearchParams) return;
+  // Aparelho da equipe (marcado por equipe.js ao entrar na area interna) nao conta.
+  try { if (localStorage.getItem("tripac-equipe") === "1") return; } catch (erro) { /* sem armazenamento: conta */ }
   function avisar(dados) {
     try { navigator.sendBeacon("/v", new URLSearchParams(dados)); } catch (erro) { /* so contagem */ }
   }

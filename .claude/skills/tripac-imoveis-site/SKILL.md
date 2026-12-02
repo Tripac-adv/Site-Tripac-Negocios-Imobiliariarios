@@ -308,6 +308,12 @@ quem está logado não contam. O `Referrer-Policy` virou
 página parecer chegada "Direto"). Para testar com Playwright, troque o
 userAgent: "HeadlessChrome" é filtrado como robô.
 
+Aparelho da equipe (02/12/2026): `public/equipe.js`, carregado só nas páginas
+internas com alguém logado, grava `tripac-equipe=1` no localStorage; o
+`contarVisitas()` do `vitrine.js` não conta esse navegador nem depois de sair.
+Na página Visitas há o botão para desligar/religar (`tripac-equipe-desligado`).
+localStorage e não cookie porque o Firebase Hosting só repassa `__session`.
+
 ## Hospedagem e implantação contínua (01–02/12/2026)
 
 O deploy NÃO é mais no Render (seção acima é histórica): Cloud Run `site-tripac`,
