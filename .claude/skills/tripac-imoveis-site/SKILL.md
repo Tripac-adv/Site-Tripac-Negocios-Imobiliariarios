@@ -323,3 +323,32 @@ dispara o gatilho `site-tripac-main` do Cloud Build (conexão `tripac-github`,
 conta de serviço `deploy-site`), que roda o `cloudbuild.yaml`. O repositório no
 GitHub se chama `Tripac-adv/Site-Tripac-Negocios-Imobiliariarios`, com maiúsculas:
 a conexão do Cloud Build recusa a URL toda em minúsculas.
+
+## Leva de melhorias de 02/12/2026
+
+- **Contatos**: colunas `situacao` (NOVO, EM_ATENDIMENTO, VISITA_MARCADA, FECHADO,
+  SEM_INTERESSE), `responsavel`, `anotacao`, `atualizado_em`, `detalhes` (JSONB).
+  Tela /interna/contatos com filtro; mudança vai para a auditoria (`CONTATO`).
+  Aviso "N contatos sem resposta" na tela inicial interna.
+- **Aviso por e-mail** (`lib/avisos.js`, nodemailer): desligado até haver
+  `SMTP_*` e `AVISO_PARA`. Falta Allan dizer de qual e-mail da IMOBILIÁRIA sai.
+- **Administração**: formulário em /administracao#quero-administracao, posta em
+  /anuncie com `assunto=administracao` (tipo ADMINISTRACAO). Convite ao
+  proprietário (`conviteProprietario()`) no fim do anúncio, das listas e das
+  páginas de bairro/tipo.
+- **/bairro/:slug e /tipo/:slug**: só existem com imóvel no ar; no sitemap.
+  Dados schema.org `RealEstateAgent` na página inicial.
+- **Anúncio**: mapa do BAIRRO (Google Maps embed só com bairro/cidade/UF, nunca
+  endereço) e vídeo do YouTube (campo público `video`, só o código de 11
+  caracteres, embed youtube-nocookie). CSP `frame-src` libera só esses dois.
+- **Fotos leves** (`lib/fotos-leves.js`, sharp): `/fotos/:id?l=320|480|800|1200`
+  em WebP, srcset nas páginas, `s-maxage` de 30 dias. O banco não muda.
+- **Links curtos**: /ig, /fb, /wa e /ig/AP-001 → `utm_source` para a página Visitas.
+- **Usuários**: desativado pode ser "Excluído da lista" (perfil EXCLUIDO, e-mail
+  trocado; se o e-mail tinha "://", sai também da auditoria). A semente recusa
+  ADMIN_EMAIL inválido; as variáveis ADMIN_* saíram do serviço.
+- **Google Cloud**: cópia semanal do banco e alerta de site fora do ar
+  (`scripts/protecoes-google.sh`, ver docs/GOOGLE.md). O Neon está no
+  PostgreSQL 18: pg_dump tem de ser 18.
+- **Search Console**: propriedade https://tripacimoveis.com.br/ verificada pela
+  metatag (o arquivo HTML não passou), conta tripac.adv@gmail.com, sitemap enviado.
