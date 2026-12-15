@@ -131,10 +131,21 @@ disto foi consertado lá em 09/12/2026.
 - **O Neon gratuito tem limite de espaço**, e as fotos do site já moram nele
   (`docs/BANCO.md`). Conferir se o banco do ERP vai num projeto Neon separado.
 
-## Falta o Doutor decidir
+## Decidido pelo Rone em 15/12/2026
 
-- Se aprova os dados dos clientes na nuvem.
-- Se o sistema já nasce preparado para outras imobiliárias.
+- **É só da Tripac Imóveis.** Não nasce preparado para outras imobiliárias. Quem
+  poderá ser vendido no futuro é o SIGI, que o Rone vai separar aos poucos.
+  Aqui não se gasta trabalho com várias empresas, planos ou cobrança de
+  assinatura.
+- **Os dados dos clientes podem ir para a nuvem.** É disso que o Doutor precisa
+  agora. Os cuidados da LGPD continuam valendo: acesso só com login, conexão
+  cifrada, backup e registro de quem viu e alterou.
+- **O acesso é por login e senha.** Entram os dois administradores já decididos.
+  A verificação em duas etapas fica como melhoria, sem bloquear a entrega.
+- **Depois de pronto, o Fable faz a revisão de vulnerabilidades**, a pedido
+  expresso do Rone. Ela acontece antes de os dados reais entrarem. Por isso o
+  código precisa ser legível e a autenticação e as permissões precisam ficar num
+  lugar só.
 
 ## Primeira tarefa do Code
 
