@@ -120,12 +120,13 @@ button.principal{background:var(--marrom);border-color:var(--marrom);color:#fff;
 .linha-botoes button{flex:1 1 150px}
 .fotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin-top:10px}
 .foto{border:1px solid var(--linha);border-radius:10px;overflow:hidden;background:var(--papel)}
-.foto.capa{outline:3px solid var(--dourado);outline-offset:-3px}
+.foto.capa{outline:3px solid var(--dourado);outline-offset:-3px;padding:0;box-shadow:none}
 .foto.enviando{opacity:.55}
+.foto.oculta img{opacity:.35}
 .foto img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block}
 .foto .marca{display:block;font-size:11px;font-weight:700;color:var(--dourado);padding:4px 8px 0}
-.foto .acoes{display:flex;gap:2px;padding:5px}
-.foto .acoes button{flex:1;font-size:12px;padding:6px 2px;min-height:38px;border-radius:7px}
+.foto .acoes{display:flex;flex-wrap:nowrap;gap:2px;padding:5px;margin:0}
+.foto .acoes button{flex:1;min-width:0;font-size:12px;padding:6px 2px;min-height:38px;border-radius:7px}
 .foto .acoes .perigo{color:var(--vermelho)}
 .barra-baixo{position:sticky;bottom:0;background:var(--creme);border-top:1px solid var(--linha);
   display:flex;gap:8px;padding:10px 0;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))}

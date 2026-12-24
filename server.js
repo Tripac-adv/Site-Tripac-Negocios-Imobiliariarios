@@ -140,7 +140,7 @@ function dentroDoLimite(chave, quantas, minutos) {
 /* ------------------------------------------------ consultas */
 async function fotosDe(imovelId) {
   const { rows } = await pool.query(
-    "SELECT id, capa, ordem, corte FROM fotos WHERE imovel_id = $1 ORDER BY ordem, criado_em", [imovelId]);
+    "SELECT id, capa, ordem, corte, oculta FROM fotos WHERE imovel_id = $1 ORDER BY ordem, criado_em", [imovelId]);
   return rows;
 }
 
@@ -152,7 +152,7 @@ async function fotosDeVarios(imovelIds) {
   const porImovel = new Map(imovelIds.map((id) => [id, []]));
   if (!imovelIds.length) return porImovel;
   const { rows } = await pool.query(
-    `SELECT id, imovel_id, capa, ordem, corte FROM fotos WHERE imovel_id = ANY($1)
+    `SELECT id, imovel_id, capa, ordem, corte, oculta FROM fotos WHERE imovel_id = ANY($1)
       ORDER BY imovel_id, ordem, criado_em`, [imovelIds]);
   for (const foto of rows) porImovel.get(foto.imovel_id).push(foto);
   return porImovel;
@@ -514,22 +514,24 @@ app.get("/api/imoveis", async (req, res, proximo) => {
 
 /**
  * A foto so aparece se o imovel estiver publicado - ou, fora do ar, para quem
- * pode ver aquela captacao: o ADMIN e quem captou (ver podeVerCaptacao).
+ * pode ver aquela captacao: o ADMIN e quem captou (ver podeVerCaptacao). Foto
+ * oculta segue a mesma regra da captacao fora do ar.
  */
 app.get("/fotos/:id", async (req, res, proximo) => {
   try {
     const { rows } = await pool.query(
-      `SELECT f.conteudo, f.tipo, f.corte, i.status, i.criado_por FROM fotos f
+      `SELECT f.conteudo, f.tipo, f.corte, f.oculta, i.status, i.criado_por FROM fotos f
          JOIN imoveis i ON i.id = f.imovel_id WHERE f.id = $1`, [String(req.params.id)]);
     const foto = rows[0];
     const usuario = req.session && req.session.usuario;
-    if (!foto || (foto.status !== modelo.NO_AR && !podeVerCaptacao(usuario, foto.criado_por))) {
+    const publica = Boolean(foto) && foto.status === modelo.NO_AR && !foto.oculta;
+    if (!foto || (!publica && !podeVerCaptacao(usuario, foto.criado_por))) {
       return res.status(404).end();
     }
     // No ar: o navegador guarda por 1 dia e o cache do Google (Firebase Hosting)
     // por 30 dias. A foto de um id nunca muda: trocar foto gera id novo, e o
     // corte do rodape muda o endereco (?c=, ver lib/fotos-leves.js).
-    res.set("Cache-Control", foto.status === modelo.NO_AR
+    res.set("Cache-Control", publica
       ? "public, max-age=86400, s-maxage=2592000" : "private, no-store");
     const largura = fotosLeves.larguraPedida(req.query.l);
     if (largura) {
@@ -800,7 +802,7 @@ app.get("/interna/api/captacao/:id", async (req, res, proximo) => {
       id: linha.id, codigo: linha.codigo, status: linha.status,
       publico: linha.publico, interno: linha.interno, historico: linha.historico,
       atualizado_em: linha.atualizado_em,
-      fotos: (await fotosDe(linha.id)).map((f) => ({ id: f.id, capa: f.capa, corte: f.corte, url: fotosLeves.endereco(f) })),
+      fotos: (await fotosDe(linha.id)).map((f) => ({ id: f.id, capa: f.capa, corte: f.corte, oculta: f.oculta, url: fotosLeves.endereco(f) })),
     });
   } catch (erro) { proximo(erro); }
 });
@@ -886,6 +888,19 @@ app.post("/interna/api/captacao/:id/fotos/corte", async (req, res, proximo) => {
       "UPDATE fotos SET corte = $3 WHERE imovel_id = $1 AND id = ANY($2) RETURNING id, corte", [id, ids, corte]);
     await registrar(req, "CORTE DA FOTO", id, null, { fotos: rows.length, corte });
     res.json({ fotos: rows.map((f) => ({ id: f.id, corte: f.corte, url: fotosLeves.endereco(f) })) });
+  } catch (erro) { proximo(erro); }
+});
+
+/** Tira do site (ou devolve) as fotos pedidas, sem apagar do banco. */
+app.post("/interna/api/captacao/:id/fotos/ocultar", async (req, res, proximo) => {
+  try {
+    const id = String(req.params.id);
+    const ids = (Array.isArray(req.body.fotos) ? req.body.fotos.slice(0, 60) : []).map(String);
+    const oculta = req.body.ocultar === true;
+    const { rows } = await pool.query(
+      "UPDATE fotos SET oculta = $3 WHERE imovel_id = $1 AND id = ANY($2) RETURNING id, oculta", [id, ids, oculta]);
+    await registrar(req, oculta ? "FOTO FORA DO SITE" : "FOTO DE VOLTA AO SITE", id, null, { fotos: rows.map((f) => f.id) });
+    res.json({ fotos: rows });
   } catch (erro) { proximo(erro); }
 });
 

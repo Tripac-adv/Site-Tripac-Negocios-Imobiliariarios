@@ -376,3 +376,6 @@ Aprovado por Allan em 24/12/2026 (agentes de otimização da Tripac).
   não mostra; 9 cobre o carimbo da Rede Vistorias). Botão "✂ Cortar a data" no passo Fotos,
   por foto ou em todas, e o mesmo botão desfaz. A foto guardada não muda; o endereço ganha
   `?c=9` para furar o cache de 30 dias (`endereco()` em `lib/fotos-leves.js`, usar sempre).
+- **Foto fora do site sem apagar**: coluna `fotos.oculta`. Botão 🚫 na foto (passo Fotos),
+  👁 devolve. `paraOPublico()` filtra e `/fotos/<id>` responde 404 a quem não está logado.
+  Usar na foto que mostra número do prédio, placa de carro ou pessoa.

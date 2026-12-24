@@ -249,11 +249,12 @@
     }
     fotos.forEach(function (f, indice){
       var cx = document.createElement("div");
-      cx.className = "foto" + (f.capa ? " capa" : "") + (f.enviando ? " enviando" : "");
+      cx.className = "foto" + (f.capa ? " capa" : "") + (f.oculta ? " oculta" : "") + (f.enviando ? " enviando" : "");
       var img = document.createElement("img");
       img.alt = "Foto " + (indice + 1); img.src = f.previa || f.url;
       cx.appendChild(img);
       if (f.capa){ var m = document.createElement("span"); m.className = "marca"; m.textContent = "★ CAPA"; cx.appendChild(m); }
+      if (f.oculta){ var o = document.createElement("span"); o.className = "marca"; o.textContent = "FORA DO SITE"; cx.appendChild(o); }
       var acoes = document.createElement("div"); acoes.className = "acoes";
       acoes.appendChild(botao("★", "Capa", function (){
         fotos.forEach(function (x){ x.capa = false; });
@@ -271,6 +272,8 @@
       }));
       acoes.appendChild(botao(f.corte ? "↺" : "✂", f.corte ? "Mostrar o rodapé de novo" : "Cortar a data do rodapé",
         function (){ cortarData([f], !f.corte); }));
+      acoes.appendChild(botao(f.oculta ? "👁" : "🚫", f.oculta ? "Mostrar no site de novo" : "Tirar do site sem apagar",
+        function (){ ocultar(f, !f.oculta); }));
       var lixo = botao("🗑", "Excluir", function (){
         if (lixo.dataset.confirmar !== "1"){
           lixo.dataset.confirmar = "1"; lixo.textContent = "apagar?";
@@ -325,6 +328,22 @@
         redesenharFotos(); estado("ok", "Salvo");
       })
       .catch(function (){ estado("erro", "Falha ao cortar"); });
+  }
+
+  /* Sai do site e continua guardada aqui na captacao. */
+  function ocultar(foto, tirar){
+    if (!foto.id) return;
+    estado("indo", "Salvando…");
+    fetch(API + "/fotos/ocultar", {
+      method: "POST", headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({fotos: [foto.id], ocultar: tirar}),
+    }).then(function (r){ if (!r.ok) throw new Error("falhou"); return r.json(); })
+      .then(function (resposta){
+        if (!resposta.fotos.length) throw new Error("nenhuma");
+        foto.oculta = resposta.fotos[0].oculta;
+        redesenharFotos(); estado("ok", foto.oculta ? "Fora do site" : "De volta ao site");
+      })
+      .catch(function (){ estado("erro", "Falha ao salvar"); });
   }
 
   function apagar(foto){
