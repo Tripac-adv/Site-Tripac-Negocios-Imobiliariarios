@@ -140,7 +140,7 @@ function dentroDoLimite(chave, quantas, minutos) {
 /* ------------------------------------------------ consultas */
 async function fotosDe(imovelId) {
   const { rows } = await pool.query(
-    "SELECT id, capa, ordem FROM fotos WHERE imovel_id = $1 ORDER BY ordem, criado_em", [imovelId]);
+    "SELECT id, capa, ordem, corte FROM fotos WHERE imovel_id = $1 ORDER BY ordem, criado_em", [imovelId]);
   return rows;
 }
 
@@ -152,7 +152,7 @@ async function fotosDeVarios(imovelIds) {
   const porImovel = new Map(imovelIds.map((id) => [id, []]));
   if (!imovelIds.length) return porImovel;
   const { rows } = await pool.query(
-    `SELECT id, imovel_id, capa, ordem FROM fotos WHERE imovel_id = ANY($1)
+    `SELECT id, imovel_id, capa, ordem, corte FROM fotos WHERE imovel_id = ANY($1)
       ORDER BY imovel_id, ordem, criado_em`, [imovelIds]);
   for (const foto of rows) porImovel.get(foto.imovel_id).push(foto);
   return porImovel;
@@ -519,7 +519,7 @@ app.get("/api/imoveis", async (req, res, proximo) => {
 app.get("/fotos/:id", async (req, res, proximo) => {
   try {
     const { rows } = await pool.query(
-      `SELECT f.conteudo, f.tipo, i.status, i.criado_por FROM fotos f
+      `SELECT f.conteudo, f.tipo, f.corte, i.status, i.criado_por FROM fotos f
          JOIN imoveis i ON i.id = f.imovel_id WHERE f.id = $1`, [String(req.params.id)]);
     const foto = rows[0];
     const usuario = req.session && req.session.usuario;
@@ -527,18 +527,24 @@ app.get("/fotos/:id", async (req, res, proximo) => {
       return res.status(404).end();
     }
     // No ar: o navegador guarda por 1 dia e o cache do Google (Firebase Hosting)
-    // por 30 dias. A foto de um id nunca muda: trocar foto gera id novo.
+    // por 30 dias. A foto de um id nunca muda: trocar foto gera id novo, e o
+    // corte do rodape muda o endereco (?c=, ver lib/fotos-leves.js).
     res.set("Cache-Control", foto.status === modelo.NO_AR
       ? "public, max-age=86400, s-maxage=2592000" : "private, no-store");
     const largura = fotosLeves.larguraPedida(req.query.l);
     if (largura) {
       try {
-        const leve = await fotosLeves.reduzir(String(req.params.id), largura, foto.conteudo);
+        const leve = await fotosLeves.reduzir(String(req.params.id), largura, foto.conteudo, foto.corte);
         res.set("Content-Type", "image/webp");
         return res.send(leve);
       } catch (erro) {
         console.error("foto leve falhou, vai a original:", erro.message);
       }
+    }
+    if (foto.corte) {
+      const inteira = await fotosLeves.cortada(String(req.params.id), foto.conteudo, foto.corte);
+      res.set("Content-Type", "image/jpeg");
+      return res.send(inteira);
     }
     res.set("Content-Type", foto.tipo);
     res.send(foto.conteudo);
@@ -717,7 +723,7 @@ app.get("/interna", async (req, res, proximo) => {
         || [p.tipo, p.bairro].filter(Boolean).join(" · ") || "Sem endereço ainda";
       const captador = linha.captador_nome || linha.captador_email || i.captado_por || "sem registro";
       return `<a class="item" href="/interna/captacao/${vista.e(linha.id)}">
-        ${capa ? `<img src="/fotos/${vista.e(capa.id)}" alt="">` : `<span class="semfoto">sem foto</span>`}
+        ${capa ? `<img src="${vista.e(fotosLeves.endereco(capa))}" alt="">` : `<span class="semfoto">sem foto</span>`}
         <span class="txt"><strong>${vista.e(titulo)}</strong>
           <span>captado por <b>${vista.e(captador)}</b> · ${vista.e(dela.length)} foto(s) · ${vista.e(new Date(linha.atualizado_em).toLocaleString("pt-BR"))}</span></span>
         <span class="chip ${vista.e(linha.status)}">${vista.e(linha.status)}</span></a>`;
@@ -794,7 +800,7 @@ app.get("/interna/api/captacao/:id", async (req, res, proximo) => {
       id: linha.id, codigo: linha.codigo, status: linha.status,
       publico: linha.publico, interno: linha.interno, historico: linha.historico,
       atualizado_em: linha.atualizado_em,
-      fotos: (await fotosDe(linha.id)).map((f) => ({ id: f.id, capa: f.capa, url: "/fotos/" + f.id })),
+      fotos: (await fotosDe(linha.id)).map((f) => ({ id: f.id, capa: f.capa, corte: f.corte, url: fotosLeves.endereco(f) })),
     });
   } catch (erro) { proximo(erro); }
 });
@@ -867,6 +873,19 @@ app.post("/interna/api/captacao/:id/fotos/ordem", async (req, res, proximo) => {
         [String(ordem[i]), id, i, capa]);
     }
     res.json({ ok: true });
+  } catch (erro) { proximo(erro); }
+});
+
+/** Esconde (ou devolve) o rodape com a data carimbada, nas fotos pedidas. */
+app.post("/interna/api/captacao/:id/fotos/corte", async (req, res, proximo) => {
+  try {
+    const id = String(req.params.id);
+    const ids = (Array.isArray(req.body.fotos) ? req.body.fotos.slice(0, 60) : []).map(String);
+    const corte = req.body.cortar ? fotosLeves.CORTE_DA_DATA : 0;
+    const { rows } = await pool.query(
+      "UPDATE fotos SET corte = $3 WHERE imovel_id = $1 AND id = ANY($2) RETURNING id, corte", [id, ids, corte]);
+    await registrar(req, "CORTE DA FOTO", id, null, { fotos: rows.length, corte });
+    res.json({ fotos: rows.map((f) => ({ id: f.id, corte: f.corte, url: fotosLeves.endereco(f) })) });
   } catch (erro) { proximo(erro); }
 });
 

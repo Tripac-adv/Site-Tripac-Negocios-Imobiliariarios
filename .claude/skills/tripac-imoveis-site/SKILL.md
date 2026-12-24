@@ -372,3 +372,7 @@ Aprovado por Allan em 24/12/2026 (agentes de otimização da Tripac).
   `streetAddress`, CEP, CRECI e Facebook no `RealEstateAgent`.
 - **Título com código**: "Suíte no Martim de Sá (AP-004)". `semQuebrarCodigo()` não deixa
   o código quebrar no hífen; o cartão só repete o código quando o título não o traz.
+- **Data carimbada nas fotos da vistoria**: coluna `fotos.corte` (% do rodapé que o site
+  não mostra; 9 cobre o carimbo da Rede Vistorias). Botão "✂ Cortar a data" no passo Fotos,
+  por foto ou em todas, e o mesmo botão desfaz. A foto guardada não muda; o endereço ganha
+  `?c=9` para furar o cache de 30 dias (`endereco()` em `lib/fotos-leves.js`, usar sempre).

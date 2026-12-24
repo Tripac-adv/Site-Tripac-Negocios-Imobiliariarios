@@ -225,6 +225,10 @@
     bg.textContent = "Escolher da galeria";
     bg.addEventListener("click", function (){ galeria.click(); });
     linha.appendChild(bc); linha.appendChild(bg);
+    var bd = document.createElement("button");
+    bd.id = "cortar-datas";
+    bd.addEventListener("click", function (){ cortarData(dado.fotos || [], !todasCortadas()); });
+    linha.appendChild(bd);
     c.appendChild(linha); c.appendChild(camera); c.appendChild(galeria);
     var grade = document.createElement("div");
     grade.className = "fotos"; grade.id = "grade-fotos";
@@ -237,6 +241,8 @@
     if (!grade) return;
     grade.innerHTML = "";
     var fotos = dado.fotos || [];
+    var bd = document.getElementById("cortar-datas");
+    if (bd) bd.textContent = todasCortadas() ? "Mostrar a data de novo em todas" : "✂ Cortar a data do rodapé de todas";
     if (!fotos.length){
       var v = document.createElement("p"); v.className = "dica"; v.textContent = "Nenhuma foto ainda.";
       grade.appendChild(v);
@@ -263,6 +269,8 @@
         fotos.splice(indice + 1, 0, fotos.splice(indice, 1)[0]);
         gravarOrdem(); redesenharFotos();
       }));
+      acoes.appendChild(botao(f.corte ? "↺" : "✂", f.corte ? "Mostrar o rodapé de novo" : "Cortar a data do rodapé",
+        function (){ cortarData([f], !f.corte); }));
       var lixo = botao("🗑", "Excluir", function (){
         if (lixo.dataset.confirmar !== "1"){
           lixo.dataset.confirmar = "1"; lixo.textContent = "apagar?";
@@ -294,6 +302,29 @@
       body: JSON.stringify({ordem: fotos.map(function (f){ return f.id; }), capa: capa}),
     }).then(function (){ estado("ok", "Salvo"); })
       .catch(function (){ estado("erro", "Falha ao salvar a ordem"); });
+  }
+
+  function todasCortadas(){
+    var fotos = dado.fotos || [];
+    return fotos.length > 0 && fotos.every(function (f){ return f.corte; });
+  }
+
+  /* A foto guardada nao muda: o site so deixa de mostrar o rodape. */
+  function cortarData(fotos, cortar){
+    var ids = fotos.filter(function (f){ return f.id; }).map(function (f){ return f.id; });
+    if (!ids.length) return;
+    estado("indo", "Salvando…");
+    fetch(API + "/fotos/corte", {
+      method: "POST", headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({fotos: ids, cortar: cortar}),
+    }).then(function (r){ if (!r.ok) throw new Error("falhou"); return r.json(); })
+      .then(function (resposta){
+        resposta.fotos.forEach(function (nova){
+          (dado.fotos || []).forEach(function (f){ if (f.id === nova.id){ f.corte = nova.corte; f.url = nova.url; f.previa = ""; } });
+        });
+        redesenharFotos(); estado("ok", "Salvo");
+      })
+      .catch(function (){ estado("erro", "Falha ao cortar"); });
   }
 
   function apagar(foto){
