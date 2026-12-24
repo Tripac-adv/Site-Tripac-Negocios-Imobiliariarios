@@ -370,3 +370,5 @@ Aprovado por Allan em 24/12/2026 (agentes de otimização da Tripac).
   sozinho nos três formulários. Para o próximo, mudar `EMPRESA_RECESSO`.
 - **Google**: título e h1 de `/` e `/administracao`, endereço no rodapé e
   `streetAddress`, CEP, CRECI e Facebook no `RealEstateAgent`.
+- **Título com código**: "Suíte no Martim de Sá (AP-004)". `semQuebrarCodigo()` não deixa
+  o código quebrar no hífen; o cartão só repete o código quando o título não o traz.
