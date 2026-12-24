@@ -28,6 +28,11 @@ imóvel levando só o telefone.
   (`lib/modelo.js`, função `paraOPublico`).
 - **API pública**: `GET /api/imoveis` devolve só imóveis publicados e só campos
   públicos. É por aqui que o SIGI vai conversar com o site no futuro.
+- **Módulo Tripac Imóveis** (`/gestao`, dentro da área interna): imóveis, contratos,
+  cobranças e repasses, só para consultar. O site é a porta: confere quem é a pessoa e
+  repassa o pedido a outro serviço, com outro banco. Nada do que passa fica guardado
+  aqui. Cada um só vê se um administrador liberar, em Usuários. **Desligado** enquanto
+  o serviço do site não tiver as duas variáveis dele (`docs/GOOGLE.md`).
 
 ## Como publicar (Render, ~10 minutos)
 
@@ -129,6 +134,15 @@ pg_restore --clean --no-owner --dbname "$DATABASE_URL" tripac-2026-09-25.dump
 No painel do Render, o banco também tem backup automático diário (planos pagos).
 Guarde uma cópia do dump fora do Render uma vez por semana.
 
+## Testes
+
+```bash
+npm test                 # precisa do PostgreSQL na máquina (initdb)
+```
+
+Sobem o site de verdade num banco temporário: login, limites de tentativa, permissões e
+o módulo ligado, desligado e fora do ar.
+
 ## Rodar na sua máquina
 
 ```bash
@@ -139,8 +153,7 @@ node server.js           # http://localhost:3000
 
 ## O que ainda não está aqui
 
-- Perfis além de ADMIN: a coluna `perfil` já existe e o login já lê; falta a
-  tela de convidar CORRETOR.
-- Integração com o SIGI: a API pública já existe; a troca de dados
-  administrativos (contratos, boletos, repasses) **não** entra neste site.
+- Integração com o SIGI: a API pública já existe. Os dados administrativos (contratos,
+  boletos, repasses) **não se guardam neste site**: passam por `/gestao` e ficam no
+  serviço e no banco deles.
 - Domínio próprio e e-mail de aviso quando chega um contato.

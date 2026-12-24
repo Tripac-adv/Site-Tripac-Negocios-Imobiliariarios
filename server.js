@@ -17,6 +17,8 @@ const multer = require("multer");
 const { pool, preparar } = require("./lib/db");
 const { copiarDoRender } = require("./lib/copiar");
 const auth = require("./lib/auth");
+const gestao = require("./lib/gestao");
+const { enderecoDe } = require("./lib/endereco");
 const modelo = require("./lib/modelo");
 const vista = require("./lib/html");
 const empresa = require("./lib/empresa");
@@ -109,18 +111,42 @@ async function registrar(req, acao, objeto, antes, depois) {
        VALUES ($1,$2,$3,$4,$5,$6,$7)`,
       [usuario.id || null, usuario.email || "", String(acao), String(objeto || ""),
        antes ? JSON.stringify(antes) : null, depois ? JSON.stringify(depois) : null,
-       String(req.ip || "").slice(0, 60)]);
+       enderecoDe(req).escrito]);
   } catch (erro) {
     console.error("auditoria falhou:", erro.message);
   }
 }
 
 /**
- * Limite simples por IP, na memoria do processo. Nao e defesa contra ataque
- * grande - e o suficiente para spam de formulario publico e para forca bruta de
- * senha, que e o que existe hoje.
+ * O que um estranho provoca de fora (senha errada, tranca) entra no registro com conta: uma linha
+ * por minuto de cada e-mail e, dos que nao tem conta aqui, sessenta por hora ao todo. Sem isso, quem
+ * insistisse enchia o banco. Os que tem conta ficam fora do teto: senao bastava gasta-lo com
+ * e-mails inventados para depois tentar a senha de alguem sem deixar rastro.
  */
+async function registrarPouco(req, acao, email) {
+  const quem = modelo.texto(email, 120).toLowerCase(), daCasa = await auth.temConta(quem);
+  const daHora = contadores.get(`nota:${acao}`);
+  if (!daCasa && daHora && Date.now() < daHora.ate && daHora.contagem >= 60) return;
+  if (dentroDoLimite(`nota:${acao}:${quem}`, 1, 1) && (daCasa || dentroDoLimite(`nota:${acao}`, 60, 60))) await registrar(req, acao, quem);
+}
+
+/**
+ * Limite simples por endereco, na memoria do processo. Nao e defesa contra ataque
+ * grande - e o suficiente para spam de formulario publico. A senha tem tambem o
+ * limite dela, no banco e por pessoa (auth.entrar).
+ *
+ * Conta duas vezes: por `visto`, o endereco que falou com o Google, e por `ip`, o que o
+ * cabecalho diz (lib/endereco.js). Pelo dominio o visto e' o mesmo para muita gente, e por isso
+ * o limite dele e' largo; mas so' ele nao se inventa, e segura quem troca o outro a cada pedido.
+ */
+function cabe(req, nome, porIp, porVisto, minutos) {
+  const { ip, visto } = enderecoDe(req);
+  return dentroDoLimite(`${nome}|${visto}`, porVisto, minutos) &&
+    (ip === visto || dentroDoLimite(`${nome}:${ip}`, porIp, minutos));     // sem o cabecalho, so' o largo
+}
+
 const contadores = new Map();
+let faxina = 0;
 function dentroDoLimite(chave, quantas, minutos) {
   const agora = Date.now();
   let registro = contadores.get(chave);
@@ -129,7 +155,8 @@ function dentroDoLimite(chave, quantas, minutos) {
   if (!registro || agora >= registro.ate) registro = { contagem: 0, ate: agora + minutos * 60000 };
   registro.contagem += 1;
   contadores.set(chave, registro);
-  if (contadores.size > 5000) {
+  if (contadores.size > 5000 && agora > faxina) {      // uma vez por minuto: percorrer tudo a cada pedido pesava
+    faxina = agora + 60000;
     for (const [chaveVelha, valor] of contadores) {
       if (agora >= valor.ate) contadores.delete(chaveVelha);
     }
@@ -446,7 +473,7 @@ function muitosEnvios(res) {
 
 app.post("/anuncie", async (req, res, proximo) => {
   try {
-    if (!dentroDoLimite("form:" + req.ip, 8, 60)) return muitosEnvios(res);
+    if (!cabe(req, "form", 8, 80, 60)) return muitosEnvios(res);
     // O formulario da pagina Administracao usa esta mesma rota, com assunto=administracao.
     await guardarContato(req, req.body.assunto === "administracao" ? "ADMINISTRACAO" : "ANUNCIE");
     res.send(vista.pagina({ titulo: "Recebido",
@@ -457,7 +484,7 @@ app.post("/anuncie", async (req, res, proximo) => {
 
 app.post("/visita", async (req, res, proximo) => {
   try {
-    if (!dentroDoLimite("form:" + req.ip, 8, 60)) return muitosEnvios(res);
+    if (!cabe(req, "form", 8, 80, 60)) return muitosEnvios(res);
     await guardarContato(req, "VISITA");
     res.send(vista.pagina({ titulo: "Pedido enviado",
       corpo: vista.recado("Pedido de visita enviado",
@@ -523,9 +550,9 @@ app.get("/fotos/:id", async (req, res, proximo) => {
       `SELECT f.conteudo, f.tipo, f.corte, f.oculta, i.status, i.criado_por FROM fotos f
          JOIN imoveis i ON i.id = f.imovel_id WHERE f.id = $1`, [String(req.params.id)]);
     const foto = rows[0];
-    const usuario = req.session && req.session.usuario;
     const publica = Boolean(foto) && foto.status === modelo.NO_AR && !foto.oculta;
-    if (!foto || (!publica && !podeVerCaptacao(usuario, foto.criado_por))) {
+    // A que nao e' publica: a pessoa e' relida do banco, e quem foi desativado nao ve mais (auth.quemE).
+    if (!foto || (!publica && !podeVerCaptacao(await auth.quemE(req.session && req.session.usuario), foto.criado_por))) {
       return res.status(404).end();
     }
     // No ar: o navegador guarda por 1 dia e o cache do Google (Firebase Hosting)
@@ -566,12 +593,13 @@ app.get("/interna/login", (req, res) => {
       ${req.query.pedido ? `<p class="ok-msg">Pedido enviado. Um administrador vai gerar uma senha provisória e mandar para você.</p>` : ""}
       <form method="post" action="/interna/login">
         <input type="hidden" name="de" value="${vista.e(req.query.de || "/interna")}">
+        <input type="hidden" name="aparelho">
         <label>E-mail<input name="email" type="email" required autocomplete="username"></label>
         <label>Senha<input name="senha" type="password" required autocomplete="current-password"></label>
         <button class="principal">Entrar</button>
       </form>
       <p class="links-login"><a href="/interna/esqueci">Esqueci a senha</a> · <a href="/interna/cadastro">Criar cadastro</a></p>
-      </section>`,
+      </section><script src="${vista.ARQUIVO.aparelho}" defer></script>`,
   }));
 });
 
@@ -601,7 +629,7 @@ app.get("/interna/cadastro", (req, res) => {
 app.post("/interna/cadastro", async (req, res, proximo) => {
   try {
     const volta = (msg) => res.redirect("/interna/cadastro?erro=" + encodeURIComponent(msg));
-    if (!dentroDoLimite("cadastro:" + req.ip, 5, 60)) return volta("Muitos pedidos seguidos. Tente mais tarde.");
+    if (!cabe(req, "cadastro", 5, 20, 60)) return volta("Muitos pedidos seguidos. Tente mais tarde.");
     const email = modelo.texto(req.body.email, 120).toLowerCase();
     const nome = modelo.texto(req.body.nome, 120);
     const senha = String(req.body.senha || "");
@@ -610,6 +638,7 @@ app.post("/interna/cadastro", async (req, res, proximo) => {
     if (senha.length < 10) return volta("A senha precisa de pelo menos 10 caracteres.");
     if (senha !== String(req.body.repetida || "")) return volta("As duas senhas não são iguais.");
     const feito = await auth.pedirCadastro({ nome, email, senha, perfil: req.body.perfil });
+    if (feito.motivo === "fila cheia") return volta("Muitos pedidos seguidos. Tente mais tarde.");
     if (!feito.criado) return volta("Já existe cadastro com este e-mail. Se esqueceu a senha, use \"Esqueci a senha\".");
     await registrar(req, "CADASTRO PEDIDO", email, null, { nome, perfil: req.body.perfil === "ADMIN" ? "ADMIN" : "CORRETOR" });
     res.redirect("/interna/login?cadastro=1");
@@ -635,7 +664,7 @@ app.get("/interna/esqueci", (req, res) => {
 app.post("/interna/esqueci", async (req, res, proximo) => {
   try {
     const email = modelo.texto(req.body.email, 120).toLowerCase();
-    if (dentroDoLimite("esqueci:" + req.ip, 5, 60)) {
+    if (cabe(req, "esqueci", 5, 50, 60)) {
       const { rows } = await pool.query("SELECT 1 FROM usuarios WHERE email = $1 AND ativo", [email]);
       if (rows.length) await registrar(req, "PEDIDO DE NOVA SENHA", email);
     }
@@ -645,26 +674,48 @@ app.post("/interna/esqueci", async (req, res, proximo) => {
 
 app.post("/interna/login", async (req, res, proximo) => {
   try {
-    if (!dentroDoLimite("login:" + req.ip, 10, 15)) {
-      return res.status(429).send("Muitas tentativas. Espere alguns minutos.");
-    }
-    const usuario = await auth.autenticar(req.body.email, req.body.senha);
+    // O aparelho por onde ela ja' entrou tem a conta dele, que um estranho nao gasta (auth.entrar).
+    const aparelho = await auth.aparelhoDela(req.body.email, req.body.aparelho);
+    if (!aparelho && !cabe(req, "login", 30, 300, 15)) return muitasTentativas(req, res, req.body.email);
+    const { usuario, trancado } = await auth.entrar(req.body.email, req.body.senha, aparelho);
+    if (trancado) return muitasTentativas(req, res, req.body.email);
     if (!usuario) {
       if (await auth.aguardandoAprovacao(req.body.email, req.body.senha)) {
         return res.redirect("/interna/login?pendente=1");
       }
-      await registrar(req, "LOGIN RECUSADO", String(req.body.email || "").slice(0, 120));
+      await registrarPouco(req, "LOGIN RECUSADO", req.body.email);
       return res.redirect("/interna/login?erro=1");
     }
-    req.session.regenerate((erro) => {
+    req.session.regenerate(async (erro) => {
       if (erro) return proximo(erro);
       req.session.usuario = usuario;
-      registrar(req, "LOGIN", usuario.email);
-      const destino = String(req.body.de || "/interna");
-      res.redirect(destino.startsWith("/interna") ? destino : "/interna");
+      req.session.gestaoEm = Date.now();
+      await registrar(req, "LOGIN", usuario.email, null, { aparelho: auth.resumoDoAparelho(req.body.aparelho) });
+      seguirCom(req, res, proximo, req.body.de);
     });
   } catch (erro) { proximo(erro); }
 });
+
+/** So' enderecos desta area: um link de fora nao escolhe para onde se vai depois da senha. */
+function paraOndeIa(de) {
+  const destino = String(de || "");
+  return /^\/(interna|gestao)(?=[/?]|$)/.test(destino) ? destino : "/interna";
+}
+
+/**
+ * Grava a sessao ANTES de mandar seguir. O redirecionamento chegava ao navegador antes de a
+ * sessao estar no banco: a tela seguinte nao achava ninguem e pedia a senha outra vez.
+ */
+function seguirCom(req, res, proximo, de) {
+  req.session.save((erro) => (erro ? proximo(erro) : res.redirect(paraOndeIa(de))));
+}
+
+async function muitasTentativas(req, res, email) {
+  await registrarPouco(req, "LOGIN TRANCADO", email);
+  res.status(429).send(telaDeEntrada("Entrar", `<h1>Muitas tentativas</h1>
+    <p>Espere 15 minutos e tente de novo, ou entre por um aparelho que você já usou aqui.</p>
+    <p>Se esqueceu a senha, use <a href="/interna/esqueci">Esqueci a senha</a>.</p>`));
+}
 
 app.get("/interna/sair", (req, res) => {
   req.session.destroy(() => res.redirect("/interna/login"));
@@ -672,6 +723,62 @@ app.get("/interna/sair", (req, res) => {
 
 /* ------------------------------------------------ area interna */
 app.use("/interna", auth.exigirLogin);
+
+/* ------------------------------------------------ modulo Tripac Imoveis (lib/gestao.js) */
+app.get([gestao.RAIZ, gestao.RAIZ + "/*"], (req, res, proximo) => (gestao.ligado() ? proximo() : proximo("route")),
+  auth.exigirLogin, async (req, res, proximo) => {
+    try {
+      // Para quem nao pode ver, o endereco nao existe.
+      if (!gestao.podeVer(req.session.usuario)) return proximo("route");
+      // Este endereco pode levar o que se procurou, e o navegador o contaria a' pagina seguinte.
+      res.set("Referrer-Policy", "strict-origin");
+      // So' estilo e icone nao contam como uso. Olha-se o endereco ja' arrumado: "/static/../p/x" e' tela.
+      const alvo = gestao.destino(req.originalUrl);
+      if (!alvo || !alvo.pathname.startsWith("/static/")) {
+        if (gestao.parado(req.session)) {
+          return res.redirect("/interna/confirmar?de=" + encodeURIComponent(gestao.semBusca(req.originalUrl)));
+        }
+        gestao.anotarUso(req.session);
+      }
+      if (await gestao.repassar(req, res, enderecoDe(req))) return;
+      res.status(503).set("Cache-Control", "no-store, private").send(vista.pagina({
+        titulo: "Tripac Imóveis", interna: true, usuario: req.session.usuario,
+        corpo: vista.recado("Fora do ar por enquanto",
+          "O módulo Tripac Imóveis não respondeu. O site e o resto da área interna continuam normais. Tente de novo em alguns minutos.",
+          [req.originalUrl, "Tentar de novo"]),
+      }));
+    } catch (erro) { proximo(erro); }
+  });
+
+/** Uma hora sem usar o modulo, e a senha e' pedida de novo. O resto da area interna segue aberto. */
+app.get("/interna/confirmar", (req, res) => {
+  res.send(vista.pagina({
+    titulo: "Confirme a sua senha", interna: true, usuario: req.session.usuario,
+    corpo: `<section class="entrar"><h1>Confirme a sua senha</h1>
+      <p>O módulo Tripac Imóveis fecha depois de uma hora sem uso.</p>
+      ${req.query.erro ? `<p class="erro">A senha não confere.</p>` : ""}
+      <form method="post" action="/interna/confirmar">
+        <input type="hidden" name="de" value="${vista.e(req.query.de || gestao.RAIZ)}">
+        <input type="hidden" autocomplete="username" value="${vista.e(req.session.usuario.email)}">
+        <label>Senha<input name="senha" type="password" required autofocus autocomplete="current-password"></label>
+        <button class="principal">Continuar</button>
+      </form></section>`,
+  }));
+});
+
+app.post("/interna/confirmar", async (req, res, proximo) => {
+  try {
+    const eu = req.session.usuario;
+    const { usuario, trancado } = await auth.entrar(eu.email, req.body.senha, "sessao-" + eu.id);
+    if (trancado) return muitasTentativas(req, res, eu.email);
+    if (!usuario) {
+      await registrarPouco(req, "SENHA RECUSADA", eu.email);
+      return res.redirect("/interna/confirmar?erro=1&de=" + encodeURIComponent(paraOndeIa(req.body.de)));
+    }
+    req.session.gestaoEm = Date.now();
+    seguirCom(req, res, proximo, req.body.de);
+  } catch (erro) { proximo(erro); }
+});
 
 /**
  * Quem ve cada captacao (decidido pelo Rone em 22/10/2026): o ADMIN ve e mexe
@@ -750,7 +857,9 @@ app.get("/interna", async (req, res, proximo) => {
     }
     res.send(vista.pagina({
       titulo: "Captações", interna: true, usuario: eu,
-      corpo: `${avisoContatos}${avisoAdmin}<div class="acoes-topo"><a class="botao principal" href="/interna/captacao/nova">+ Nova captação</a></div>
+      corpo: `${gestao.podeVer(eu) ? `<a class="modulo" href="${gestao.RAIZ}"><img src="/marca/icone-180.png" alt="" width="52" height="52">
+          <span><strong>Tripac Imóveis</strong><small>Imóveis, contratos, cobranças, repasses e recibos, para consultar de qualquer lugar.</small></span><b>Abrir</b></a>
+        ` : ""}${avisoContatos}${avisoAdmin}<div class="acoes-topo"><a class="botao principal" href="/interna/captacao/nova">+ Nova captação</a></div>
         <form class="filtros-internos" method="get" action="/interna">
           <label>Estado<select name="estado">
             <option value="">Todos</option>
@@ -952,13 +1061,16 @@ app.post("/interna/senha", async (req, res, proximo) => {
     if (nova !== String(req.body.repetida || "")) {
       return res.redirect("/interna/senha?erro=" + encodeURIComponent("As duas senhas novas não são iguais."));
     }
-    const conferido = await auth.autenticar(usuario.email, req.body.atual);
+    const { usuario: conferido, trancado } = await auth.entrar(usuario.email, req.body.atual, "sessao-" + usuario.id);
+    if (trancado) return muitasTentativas(req, res, usuario.email);
     if (!conferido) {
-      await registrar(req, "SENHA RECUSADA", usuario.email);
+      await registrarPouco(req, "SENHA RECUSADA", usuario.email);
       return res.redirect("/interna/senha?erro=" + encodeURIComponent("A senha atual não confere."));
     }
     await pool.query("UPDATE usuarios SET senha_hash = $2 WHERE id = $1",
-                     [usuario.id, auth.gerarHash(nova)]);
+                     [usuario.id, await auth.gerarHash(nova)]);
+    // A senha nova derruba as outras sessoes desta pessoa (auth.quemE), e esta continua.
+    req.session.usuario = await auth.quemE({ id: usuario.id });
     await registrar(req, "SENHA TROCADA", usuario.email);
     res.redirect("/interna/senha?ok=1");
   } catch (erro) { proximo(erro); }
@@ -975,6 +1087,17 @@ app.post("/interna/senha", async (req, res, proximo) => {
  * legivel - nem na sessao depois de mostrada.
  */
 const soAdmin = auth.exigirPerfil("ADMIN");
+
+/** So' com o modulo ligado: quem ve o Tripac Imoveis, escolhido pessoa por pessoa. */
+const VE_A_GESTAO = [["", "não vê"], ["TUDO", "vê tudo"], ["SEM_CONTATO", "vê, sem CPF, telefone e e-mail"]];
+function quemVeAGestao(u) {
+  if (!gestao.ligado() || !u.ativo) return "";
+  return `
+        <form method="post" action="/interna/usuarios/${u.id}/gestao" class="em-linha quem-ve">
+          <label>Módulo Tripac Imóveis<select name="gestao">${VE_A_GESTAO.map(([v, t]) =>
+            `<option value="${v}"${u.gestao === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>
+          <button class="botao claro">Salvar</button></form>`;
+}
 
 function paginaUsuarios(req, dados, recado) {
   const { usuarios, pendentes, pedidosDeSenha } = dados;
@@ -1011,10 +1134,12 @@ function paginaUsuarios(req, dados, recado) {
           <button class="botao claro">Gerar senha provisória</button></form>
       </div>`).join("")}</section>` : ""}
       <h2 class="subtitulo-interno">Usuários</h2>
+      ${gestao.ligado() ? `<p class="dica">O módulo Tripac Imóveis só aparece para quem for liberado aqui. Todo administrador
+        pode mudar essa escolha, inclusive a própria, e a mudança fica no registro.</p>` : ""}
       <section class="lista">${usuarios.map((u) => `<div class="item">
         <span class="txt"><strong>${vista.e(u.nome || u.email)}${u.id === eu.id ? " (você)" : ""}</strong>
           <span>${vista.e(u.email)} · ${u.perfil === "ADMIN" ? "Administrador" : "Corretor"} · desde ${vista.e(new Date(u.criado_em).toLocaleDateString("pt-BR"))}</span></span>
-        <span class="chip ${u.ativo ? "PUBLICADO" : "ARQUIVADO"}">${u.ativo ? "ATIVO" : "DESATIVADO"}</span>
+        <span class="chip ${u.ativo ? "PUBLICADO" : "ARQUIVADO"}">${u.ativo ? "ATIVO" : "DESATIVADO"}</span>${quemVeAGestao(u)}
         ${u.id === eu.id ? "" : `<form method="post" action="/interna/usuarios/${u.id}/senha" class="em-linha">
             <button class="botao claro">Nova senha provisória</button></form>
           <form method="post" action="/interna/usuarios/${u.id}/ativo" class="em-linha">
@@ -1043,7 +1168,7 @@ function paginaUsuarios(req, dados, recado) {
  */
 async function listaDeUsuarios() {
   const { rows } = await pool.query(
-    "SELECT id, email, nome, perfil, ativo, criado_em FROM usuarios WHERE perfil NOT IN ('RECUSADO', 'EXCLUIDO') ORDER BY ativo DESC, nome, email");
+    "SELECT id, email, nome, perfil, ativo, criado_em, gestao FROM usuarios WHERE perfil NOT IN ('RECUSADO', 'EXCLUIDO') ORDER BY ativo DESC, nome, email");
   const { rows: pedidos } = await pool.query(
     `SELECT u.id, u.email, u.nome, MAX(a.quando) AS quando
        FROM auditoria a JOIN usuarios u ON u.email = a.objeto AND u.ativo
@@ -1100,7 +1225,7 @@ app.post("/interna/usuarios", soAdmin, async (req, res, proximo) => {
     }
     const senha = auth.senhaProvisoria();
     await pool.query("INSERT INTO usuarios (email, nome, senha_hash, perfil) VALUES ($1, $2, $3, $4)",
-      [email, nome, auth.gerarHash(senha), perfil]);
+      [email, nome, await auth.gerarHash(senha), perfil]);
     await registrar(req, "USUARIO CRIADO", email, null, { nome, perfil });
     req.session.senhaParaMostrar = { email, nome, senha };
     res.redirect("/interna/usuarios");
@@ -1113,10 +1238,26 @@ app.post("/interna/usuarios/:id/senha", soAdmin, async (req, res, proximo) => {
     if (id === req.session.usuario.id) return res.redirect("/interna/senha");
     const senha = auth.senhaProvisoria();
     const { rows } = await pool.query(
-      "UPDATE usuarios SET senha_hash = $2 WHERE id = $1 AND perfil IN ('ADMIN', 'CORRETOR') RETURNING email, nome", [id, auth.gerarHash(senha)]);
+      "UPDATE usuarios SET senha_hash = $2 WHERE id = $1 AND perfil IN ('ADMIN', 'CORRETOR') RETURNING email, nome", [id, await auth.gerarHash(senha)]);
     if (!rows.length) return res.redirect("/interna/usuarios?erro=" + encodeURIComponent("Usuário não encontrado."));
     await registrar(req, "SENHA PROVISORIA", rows[0].email);
     req.session.senhaParaMostrar = { email: rows[0].email, nome: rows[0].nome, senha };
+    res.redirect("/interna/usuarios");
+  } catch (erro) { proximo(erro); }
+});
+
+app.post("/interna/usuarios/:id/gestao", soAdmin, async (req, res, proximo) => {
+  try {
+    const nova = String(req.body.gestao || "");
+    if (!gestao.ligado() || !auth.GESTAO.includes(nova)) return res.redirect("/interna/usuarios");
+    const { rows } = await pool.query(
+      `UPDATE usuarios u SET gestao = $2 FROM (SELECT id, gestao FROM usuarios WHERE id = $1) antes
+        WHERE u.id = antes.id AND u.ativo AND u.perfil IN ('ADMIN', 'CORRETOR') RETURNING u.email, antes.gestao AS era`,
+      [parseInt(req.params.id, 10) || 0, nova]);
+    if (!rows.length) return res.redirect("/interna/usuarios?erro=" + encodeURIComponent("Usuário não encontrado."));
+    if (rows[0].era !== nova) {
+      await registrar(req, "ACESSO AO TRIPAC IMOVEIS", rows[0].email, { gestao: rows[0].era }, { gestao: nova });
+    }
     res.redirect("/interna/usuarios");
   } catch (erro) { proximo(erro); }
 });

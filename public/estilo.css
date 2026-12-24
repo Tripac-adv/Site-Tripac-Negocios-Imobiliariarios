@@ -195,3 +195,16 @@ body.publico footer{padding-bottom:72px} /* o botao flutuante nao cobre o rodape
 .acompanhar{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
 .acompanhar label{display:grid;gap:2px;font-size:12.5px}
 .acompanhar input{min-width:200px}
+
+/* 24/12/2026: o modulo Tripac Imoveis na area interna */
+.modulo{display:flex;align-items:center;gap:14px;background:var(--papel);border:1px solid var(--linha);border-radius:12px;
+  box-shadow:var(--sombra);padding:14px 16px;margin-bottom:16px;text-decoration:none;color:inherit}
+.modulo img{flex:0 0 auto;border-radius:11px}
+.modulo span{display:grid;gap:2px;min-width:0}
+.modulo strong{font-size:17px}
+.modulo small{font-size:13.5px;color:var(--cinza);line-height:1.4}
+.modulo b{margin-left:auto;background:var(--marrom);color:#fff;border-radius:9px;padding:9px 16px;font-size:14px;font-weight:600}
+.quem-ve{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;flex-basis:100%;margin:4px 0 0}
+.quem-ve label{margin:0;font-size:12.5px}
+.quem-ve select{font-size:15px;padding:8px 10px}
+.subtitulo-interno+.dica{margin:0 0 12px}

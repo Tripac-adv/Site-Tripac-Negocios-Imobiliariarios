@@ -83,7 +83,10 @@ imóvel não publicado responde 404 para quem não está logado.
 server.js            24 rotas: público, login, área interna, APIs, upload
 lib/db.js            Pool do pg, o esquema (CREATE TABLE IF NOT EXISTS na subida)
 lib/modelo.js        público × interno, limpeza de campo, estados, moeda
-lib/auth.js          scrypt, semente do admin, exigirLogin, exigirPerfil
+lib/auth.js          scrypt, semente do admin, entrar (com os limites), exigirLogin, exigirPerfil
+lib/endereco.js      de onde veio o pedido, atrás do Firebase
+lib/gestao.js        a porta do módulo Tripac Imóveis, em /gestao
+test/                npm test: o site de verdade num PostgreSQL temporário
 lib/html.js          as páginas, string com e() em todo valor (sem motor de template)
 public/captacao.js   a captação em 7 passos (415 linhas, sem framework)
 public/estilo.css    marrom #6E5446 / creme #FAF7F2 / dourado, feito para o celular
@@ -282,8 +285,8 @@ de perfis existe, a regra não). E a lista da área interna (`GET /interna`) ain
 faz uma consulta de foto por captação — o mesmo N+1, do lado de dentro; o
 conserto é o mesmo `fotosDeVarios`.
 
-**Não há nenhum teste automatizado.** Foi tudo conferido na mão. O primeiro teste
-é dívida da Fase 1.
+**Testes automatizados: desde 24/12/2026**, `npm test` (login, permissões e o módulo). O
+que é anterior foi conferido na mão. Quem mexe no login ou em `/gestao` roda antes de enviar.
 
 Esperando decisão dele: o banco definitivo (com prazo), apagar `ADMIN_SENHA`,
 quantas pessoas vão usar e quem é corretor, cidades e bairros dos filtros, se publicar exige autorização
@@ -352,6 +355,41 @@ a conexão do Cloud Build recusa a URL toda em minúsculas.
   PostgreSQL 18: pg_dump tem de ser 18.
 - **Search Console**: propriedade https://tripacimoveis.com.br/ verificada pela
   metatag (o arquivo HTML não passou), conta tripac.adv@gmail.com, sitemap enviado.
+
+## Módulo Tripac Imóveis e login por pessoa (24/12/2026)
+
+Decidido em 24/12/2026: o módulo de consulta mora **dentro do site**, em
+`/gestao`, com **um login só**, o do site; na tela ele se chama **Tripac Imóveis**.
+
+- **O site é só a porta.** `lib/gestao.js` confere a pessoa, assina o pedido e repassa ao
+  outro serviço (repositório `tripac-imoveis-erp`). Dado de lá **nunca** se grava, não se põe
+  em cache nem em registro daqui. Página pública não chama nada disso.
+- **Desligado por padrão**: sem `GESTAO_URL` e `GESTAO_CHAVE` o endereço não existe e nenhuma
+  tela fala dele. Teste das páginas públicas iguais com e sem: `test/gestao.test.js`.
+- **Quem vê**: coluna `usuarios.gestao` (`''`, `TUDO`, `SEM_CONTATO`), na tela de Usuários.
+  ADMIN não vê por ser ADMIN, mas pode mudar a escolha de todos, inclusive a própria.
+- **Decida pelo endereço já arrumado** (`gestao.destino`), nunca por `req.path`:
+  `/gestao/static/../p/x` é tela, e por ele se pulava a senha de quem ficou uma hora parado.
+- **O que se procura não sai do módulo**: o endereço de volta depois da senha vai sem ele
+  (`gestao.semBusca`), porque o Google guarda todo endereço no registro.
+- **O jeito de assinar está nos dois repositórios**, com o mesmo exemplo no teste dos dois.
+  Mudou um, mude o outro.
+- **Login**: `auth.entrar` é a única porta que confere senha para entrar, e serve também à
+  tela que a pede de novo. A tentativa é anotada antes de conferir; o limite é por pessoa, e o
+  aparelho por onde ela já entrou (`public/aparelho.js`) tem a conta dele. Conferir senha tem
+  fila (`derivar`): sem ela, muitas tentativas ao mesmo tempo deixavam o site público lento.
+  Quem já é da casa passa na frente dela e nunca é recusado.
+- **A pessoa é relida do banco a cada pedido** (`exigirLogin`): desativou, ou trocou a senha,
+  as sessões abertas caem no clique seguinte. Não volte a confiar no que a sessão guardou.
+- **Grave a sessão antes de redirecionar** (`seguirCom`): com o banco lento, a tela seguinte
+  chegava antes da sessão, e quem tinha acertado a senha caía de novo no login.
+- **Endereço de quem pede só por `enderecoDe(req)`**, e ele **não é prova**: atrás do Firebase o
+  `req.ip` é o mesmo para muita gente, e o do cabeçalho se inventa por quem chama o `run.app`
+  direto. Limite novo usa `cabe(...)`, que conta pelos dois; nada que abra ou tranque uma porta
+  depende de endereço.
+- **O que um estranho provoca vai para o registro com conta** (`registrarPouco`), senão quem
+  insiste enche o banco. Tentativa contra quem tem conta aqui fica fora do teto: não pode haver
+  jeito de atacar alguém sem deixar rastro.
 
 ## Só locação e administração, dono em primeiro (24/12/2026)
 
