@@ -19,6 +19,7 @@ const { copiarDoRender } = require("./lib/copiar");
 const auth = require("./lib/auth");
 const modelo = require("./lib/modelo");
 const vista = require("./lib/html");
+const empresa = require("./lib/empresa");
 const visitas = require("./lib/visitas");
 const avisos = require("./lib/avisos");
 const fotosLeves = require("./lib/fotos-leves");
@@ -258,6 +259,8 @@ async function listar(req, res, { finalidade, titulo, subtitulo, acao, ativo }) 
   const filtros = filtrosDaBusca(req.query);
   const todos = (await publicados(filtros.q)).filter((i) => finalidade.test(i.finalidade));
   const valor = (i) => Number(acao === "/alugar" ? i.valor_aluguel : i.valor_venda) || 0;
+  // Sem valor publicado, o campo some da busca; link antigo com ?ate= nao pode zerar a lista.
+  if (!todos.some((i) => valor(i) > 0)) { filtros.ate = ""; filtros.ordem = ""; }
   let lista = todos.filter((i) =>
     (!filtros.tipo || i.tipo === filtros.tipo) &&
     (!filtros.bairro || i.bairro === filtros.bairro) &&
@@ -284,6 +287,8 @@ app.get("/alugar", async (req, res, proximo) => {
 });
 
 app.get("/comprar", async (req, res, proximo) => {
+  // Venda desligada (lib/empresa.js, 24/12/2026): o endereco leva a /alugar.
+  if (!empresa.vende) return res.redirect(302, "/alugar");
   try {
     await listar(req, res, { finalidade: /VENDER/, titulo: "Imóveis à venda", ativo: "comprar",
       subtitulo: "Para morar ou investir em Caraguatatuba e região.", acao: "/comprar" });
@@ -296,7 +301,7 @@ app.get("/buscar", (req, res) => {
   const q = new URLSearchParams();
   for (const [c, v] of Object.entries(filtros)) if (v) q.set(c, v);
   const s = q.toString();
-  res.redirect((req.query.f === "comprar" ? "/comprar" : "/alugar") + (s ? "?" + s : ""));
+  res.redirect((empresa.vende && req.query.f === "comprar" ? "/comprar" : "/alugar") + (s ? "?" + s : ""));
 });
 
 app.get("/imovel/:codigo", async (req, res, proximo) => {
@@ -379,7 +384,7 @@ app.get("/tipo/:slug", async (req, res, proximo) => {
   } catch (erro) { proximo(erro); }
 });
 
-function empresaCidade() { return require("./lib/empresa").cidade; }
+function empresaCidade() { return empresa.cidade; }
 
 /**
  * Links curtos para a bio e os posts (02/12/2026): tripacimoveis.com.br/ig leva
@@ -494,7 +499,7 @@ app.get("/sitemap.xml", async (req, res, proximo) => {
       quando ? `<lastmod>${new Date(quando).toISOString().slice(0, 10)}</lastmod>` : ""}</url>`;
     res.type("application/xml").send(`<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${["/", "/alugar", "/comprar", "/administracao", "/anuncie", "/privacidade", ...extras].map((c) => url(c)).join("\n")}
+${["/", "/alugar", ...(empresa.vende ? ["/comprar"] : []), "/administracao", "/anuncie", "/privacidade", ...extras].map((c) => url(c)).join("\n")}
 ${rows.map((r) => url("/imovel/" + encodeURIComponent(r.codigo || r.id), r.atualizado_em)).join("\n")}
 </urlset>
 `);

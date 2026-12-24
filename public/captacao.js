@@ -141,6 +141,8 @@
       campo(c2, "Valor de venda (R$)", p.valor_venda, function (v){ p.valor_venda = v; }, {modo:"decimal"});
       campo(c2, "Condomínio (R$)", p.condominio, function (v){ p.condominio = v; }, {modo:"decimal"});
       campo(c2, "IPTU (R$)", p.iptu, function (v){ p.iptu = v; }, {modo:"decimal"});
+      campo(c2, "O que o aluguel inclui (aparece no cartão)", p.incluso, function (v){ p.incluso = v; },
+            {dica:"IPTU, água e luz incluídos"});
     }
     if (passo === 3){
       var c3 = cartao(raiz, "Características", "");

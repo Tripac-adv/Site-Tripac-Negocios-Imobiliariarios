@@ -352,3 +352,21 @@ a conexão do Cloud Build recusa a URL toda em minúsculas.
   PostgreSQL 18: pg_dump tem de ser 18.
 - **Search Console**: propriedade https://tripacimoveis.com.br/ verificada pela
   metatag (o arquivo HTML não passou), conta tripac.adv@gmail.com, sitemap enviado.
+
+## Só locação e administração, dono em primeiro (24/12/2026)
+
+Aprovado por Allan em 24/12/2026 (agentes de otimização da Tripac).
+
+- **Venda desligada, não apagada**: `empresa.vende` (`EMPRESA_VENDE=sim` religa menu,
+  busca, `/comprar`, sitemap e textos). Desligada, `/comprar` e
+  `/buscar?f=comprar` levam a `/alugar` com 302.
+- **Primeiro quadro da página inicial** é o do proprietário
+  (`carrosselDeFotos(imoveis, true)`); depois, os imóveis com mais dormitórios.
+- **Sem valor publicado**: o cartão diz "Valor pelo WhatsApp" e a busca some com
+  "Valor até" e com a ordenação por valor. Os dois voltam sozinhos quando houver valor.
+- **Cartão**: código do imóvel e o que o aluguel inclui. Campo público novo `incluso`
+  (na captação, passo Valores); vazio, `noAluguel()` lê a frase padrão da descrição.
+- **Recesso**: `empresa.recesso` = "de:volta" (AAAA-MM-DD). O aviso aparece e some
+  sozinho nos três formulários. Para o próximo, mudar `EMPRESA_RECESSO`.
+- **Google**: título e h1 de `/` e `/administracao`, endereço no rodapé e
+  `streetAddress`, CEP, CRECI e Facebook no `RealEstateAgent`.
